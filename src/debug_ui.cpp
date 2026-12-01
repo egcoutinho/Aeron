@@ -259,12 +259,12 @@ extern "C" void Aeron_DebugUiBuildFrame(void) {
 	 * steps no-ops. */
 	ImGui::Render();
 
-	/* Aeron keeps SDL text input active for game character input. ImGui's
-	 * SDL backend stops it when its own text editor closes, so restore the
-	 * application-wide subscription after ImGui updates its IME state. */
-	if (!SDL_TextInputActive(g_aeron.window)) {
-		SDL_StartTextInput(g_aeron.window);
-	}
+	/* ImGui's backend toggles text input for its editors; re-apply Aeron's rule. */
+	Aeron_SyncTextInput(ImGui::GetIO().WantTextInput);
+}
+
+extern "C" int Aeron_DebugUiWantsTextInput(void) {
+	return g_debug.initialized && g_debug.visible && ImGui::GetIO().WantTextInput;
 }
 
 extern "C" void Aeron_DebugUiPrepareRender(SDL_GPUCommandBuffer* command_buffer) {

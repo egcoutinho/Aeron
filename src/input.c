@@ -139,6 +139,60 @@ static void Aeron_ReleaseAllKeys(AeronInputSnapshot* input) {
 	memset(input->key_down, 0, sizeof(input->key_down));
 }
 
+/* Character this key types on the current layout, from SDL's keymap (built
+ * without dead keys or IME). Alt is a shortcut modifier on every platform
+ * (macOS Option is Alt via SDL_HINT_MAC_OPTION_AS_ALT); only AltGr selects a
+ * level: SDL_KMOD_MODE/LEVEL5 on X11/Wayland, RAlt or Ctrl+Alt on Windows. */
+static uint32_t Aeron_KeyCharacter(const SDL_KeyboardEvent* key) {
+	static const char keypad[] = "1234567890.";
+	const SDL_Keymod  mod      = key->mod;
+	SDL_Keymod        lookup   = mod & (SDL_KMOD_SHIFT | SDL_KMOD_CAPS | SDL_KMOD_MODE | SDL_KMOD_LEVEL5);
+	int               altgr    = (mod & (SDL_KMOD_MODE | SDL_KMOD_LEVEL5)) != 0;
+	int               numlock  = (mod & SDL_KMOD_NUM) != 0;
+	SDL_Keycode       code;
+
+#if defined(SDL_PLATFORM_WINDOWS)
+	if ((mod & SDL_KMOD_RALT) || ((mod & SDL_KMOD_CTRL) && (mod & SDL_KMOD_ALT))) {
+		altgr = 1;
+		lookup |= SDL_KMOD_MODE;
+	}
+#elif defined(SDL_PLATFORM_APPLE)
+	numlock = 1; /* Apple keyboards have no Num Lock; the keypad always types. */
+#endif
+	if ((mod & SDL_KMOD_GUI) || (!altgr && (mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))) {
+		return 0; /* shortcut chord, not text */
+	}
+	switch (key->scancode) {
+		case SDL_SCANCODE_KP_DIVIDE:
+			return '/';
+		case SDL_SCANCODE_KP_MULTIPLY:
+			return '*';
+		case SDL_SCANCODE_KP_MINUS:
+			return '-';
+		case SDL_SCANCODE_KP_PLUS:
+			return '+';
+		case SDL_SCANCODE_KP_EQUALS:
+			return '=';
+		case SDL_SCANCODE_KP_COMMA:
+			return ',';
+		default:
+			break;
+	}
+	if (key->scancode >= SDL_SCANCODE_KP_1 && key->scancode <= SDL_SCANCODE_KP_PERIOD) {
+		return numlock ? (uint32_t)keypad[key->scancode - SDL_SCANCODE_KP_1] : 0;
+	}
+	code = SDL_GetKeyFromScancode(key->scancode, lookup, false);
+	if (code & SDLK_SCANCODE_MASK) {
+		return 0;
+	}
+	/* Non-Latin layouts: use the Latin letter SDL reports for the event. */
+	if (code >= 0x80 && !altgr && key->key >= 'a' && key->key <= 'z') {
+		const int upper = !(mod & SDL_KMOD_SHIFT) != !(mod & SDL_KMOD_CAPS);
+		return upper ? (uint32_t)(key->key - 'a' + 'A') : (uint32_t)key->key;
+	}
+	return code >= 0x20 && code != 0x7f ? (uint32_t)code : 0;
+}
+
 void Aeron_HandleEvent(const SDL_Event* event) {
 	uint32_t mask;
 
@@ -195,6 +249,15 @@ void Aeron_HandleEvent(const SDL_Event* event) {
 					if ((event->key.mod & SDL_KMOD_ALT) && g_aeron.input.key_alt_typed[scancode] < 255) {
 						g_aeron.input.key_alt_typed[scancode]++;
 					}
+					/* With OS text input off, Aeron provides the typed text. */
+					if (!SDL_TextInputActive(g_aeron.window)) {
+						const uint32_t ch = Aeron_KeyCharacter(&event->key);
+						char           utf8[5];
+						if (ch) {
+							*SDL_UCS4ToUTF8(ch, utf8) = '\0';
+							Aeron_AppendText(&g_aeron.input, utf8);
+						}
+					}
 					g_aeron.input.key_down[scancode] = 1;
 				} else {
 					if (g_aeron.input.key_down[scancode]) {
@@ -244,3 +307,18 @@ void Aeron_HandleEvent(const SDL_Event* event) {
 }
 
 const AeronInputSnapshot* Aeron_InputSnapshot(void) { return &g_aeron.input; }
+
+void Aeron_RequestTextInput(void) { g_aeron.text_input_ui_editing = 1; }
+
+void Aeron_SyncTextInput(int debug_ui_wants_text) {
+	const int want = g_aeron.text_input_ui_editing || debug_ui_wants_text;
+
+	if (!g_aeron.window || want == (SDL_TextInputActive(g_aeron.window) ? 1 : 0)) {
+		return;
+	}
+	if (want) {
+		SDL_StartTextInput(g_aeron.window);
+	} else {
+		SDL_StopTextInput(g_aeron.window);
+	}
+}

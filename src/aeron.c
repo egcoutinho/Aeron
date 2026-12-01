@@ -109,7 +109,8 @@ int Aeron_Init(const AeronConfig* config) {
 
 	Aeron_ControllersInit();
 	SDL_PumpEvents();
-	SDL_StartTextInput(g_aeron.window);
+	/* OS text input stays off unless a text field is edited (Aeron_SyncTextInput):
+	 * while on, the OS swallows key presses that start a dead-key/IME composition. */
 	Aeron_InitVfs(config);
 	Aeron_DebugUiInitInternal();
 	g_aeron.input.has_focus = 1;
