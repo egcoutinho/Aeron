@@ -110,6 +110,8 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND NOT APPLE AND NOT WIN32)
     add_compile_options(-ffunction-sections -fdata-sections)
 endif()
 
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/AeronWindowsManifest.cmake")
+
 # Lets the linker of an executable drop the functions and data that it
 # doesn't use. The tools take only a part of the libraries that they link,
 # such as one of the texture compressor's kernels. MinGW can't do it: GNU ld
