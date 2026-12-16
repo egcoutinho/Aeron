@@ -110,6 +110,10 @@ Building requires CMake 3.20 or later, a C99/C++17 toolchain, SDL3, zstd,
 and SDL_shadercross. FFmpeg and pkg-config are also required when video support
 is enabled.
 
+Windows game executables call `aeron_enable_utf8_manifest(<target>)` so the
+process uses UTF-8 as its code page and paths with non-ASCII characters open
+correctly. It needs Windows 10 1903 or later and does nothing on other systems.
+
 Aeron needs one exact SDL: the commit pinned in
 `packaging/dependencies/sdl/version`, with Aeron's patches. Build it with
 `packaging/dependencies/build-sdl.sh <install prefix>` and add the prefix to
