@@ -2,6 +2,7 @@
 #define AERON_PATHS_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,6 +29,12 @@ int Aeron_ExecutablePath(char* out, size_t capacity);
 /* Writes `path` as an absolute path: a relative path is put after the current
  * folder. */
 int Aeron_AbsolutePath(const char* path, char* out, size_t capacity);
+/* Writes the free space, in bytes, that the current user can use on the drive
+ * that holds `path`. The path may not exist yet: its closest parent that does
+ * is used. The number is an estimate: quotas, purgeable data and network
+ * shares can report differently. Returns 0 and sets the SDL error when the
+ * space can't be read. */
+int Aeron_FreeDiskSpace(const char* path, uint64_t* bytes);
 /* Opens folder `path` in the file manager (Explorer, Finder, or the desktop's
  * file manager). Returns 0 and logs an error when it can't. */
 int Aeron_OpenFolder(const char* path);

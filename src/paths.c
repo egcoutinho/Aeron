@@ -6,7 +6,10 @@
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <stdlib.h>
+#include <sys/mount.h>
+#include <sys/param.h>
 #else
+#include <sys/statvfs.h>
 #include <unistd.h>
 #endif
 
@@ -157,6 +160,93 @@ int Aeron_AbsolutePath(const char* path, char* out, size_t capacity) {
 		SDL_SetError("path is too long");
 		return 0;
 	}
+	return 1;
+}
+
+static int is_separator(char c) {
+#ifdef _WIN32
+	return c == '/' || c == '\\';
+#else
+	return c == '/';
+#endif
+}
+
+/* Writes `path` when that folder exists, else its closest parent that does.
+ * A name with no parent gives the current folder. */
+static int closest_existing_folder(const char* path, char* out, size_t capacity) {
+	size_t length = SDL_strlcpy(out, path, capacity);
+
+	if (length >= capacity) {
+		SDL_SetError("path is too long");
+		return 0;
+	}
+	for (;;) {
+		SDL_PathInfo info;
+		size_t cut;
+
+		if (SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_DIRECTORY) {
+			return 1;
+		}
+		while (length > 1 && is_separator(out[length - 1])) {
+			out[--length] = '\0';
+		}
+		cut = length;
+		while (cut > 0 && !is_separator(out[cut - 1])) {
+			--cut;
+		}
+		if (cut == 0) {
+			SDL_strlcpy(out, ".", capacity);
+			return 1;
+		}
+		/* Keep the separator of a root: "/" and "C:/". */
+		length = (cut == 1 || (cut == 3 && out[1] == ':')) ? cut : cut - 1;
+		out[length] = '\0';
+	}
+}
+
+int Aeron_FreeDiskSpace(const char* path, uint64_t* bytes) {
+	char folder[AERON_MAX_PATH];
+
+	if (!path || !path[0] || !bytes) {
+		SDL_SetError("invalid free-space request");
+		return 0;
+	}
+	if (!closest_existing_folder(path, folder, sizeof folder)) {
+		return 0;
+	}
+#if defined(_WIN32)
+	{
+		wchar_t wide[AERON_MAX_PATH];
+		ULARGE_INTEGER available;
+		/* The space this user can use, which counts disk quotas. */
+		if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, folder, -1, wide, AERON_MAX_PATH) ||
+			!GetDiskFreeSpaceExW(wide, &available, NULL, NULL)) {
+			SDL_SetError("cannot read the free space of %s", folder);
+			return 0;
+		}
+		*bytes = available.QuadPart;
+	}
+#elif defined(__APPLE__)
+	{
+		/* statvfs counts blocks in a 32-bit type on macOS and reports a wrong value on
+		 * volumes of several terabytes (Python bpo-43638); statfs has 64-bit counts. */
+		struct statfs info;
+		if (statfs(folder, &info) != 0) {
+			SDL_SetError("cannot read the free space of %s", folder);
+			return 0;
+		}
+		*bytes = (uint64_t)info.f_bavail * (uint64_t)info.f_bsize;
+	}
+#else
+	{
+		struct statvfs info;
+		if (statvfs(folder, &info) != 0) {
+			SDL_SetError("cannot read the free space of %s", folder);
+			return 0;
+		}
+		*bytes = (uint64_t)info.f_bavail * (uint64_t)info.f_frsize;
+	}
+#endif
 	return 1;
 }
 
