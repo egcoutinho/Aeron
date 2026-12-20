@@ -67,6 +67,18 @@ bool Aeron_ImageWriteHdr(AeronVfs* vfs, AeronVfsRoot root, const char* path, int
 	return ok;
 }
 
+uint8_t* Aeron_ImageEncodePngRgb8(int width, int height, const uint8_t* rgb, size_t* out_size) {
+	if (!rgb || !out_size || width <= 0 || height <= 0)
+		return NULL;
+	ImageBuffer buffer = { NULL, 0, 0, true };
+	if (!stbi_write_png_to_func(image_append, &buffer, width, height, 3, rgb, width * 3) || !buffer.ok) {
+		free(buffer.data);
+		return NULL;
+	}
+	*out_size = buffer.size;
+	return buffer.data;
+}
+
 bool Aeron_ImageWritePngRgb8(AeronVfs* vfs, AeronVfsRoot root, const char* path, int width, int height,
 							 const uint8_t* rgb) {
 	if (!vfs || !path || !rgb || width <= 0 || height <= 0)
