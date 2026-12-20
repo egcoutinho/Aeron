@@ -866,6 +866,17 @@ AeronTexture* Aeron_RenderTargetGetTexture(AeronRenderTarget* target);
  * use. Returns nonzero on success. */
 int Aeron_ReadRenderTargetPixels(AeronRenderTarget* target, void* dst, int pitch, AeronPixelFormat format);
 
+/* Asks for a PNG of the next presented window frame to be put on the system
+ * clipboard (MIME image/png), exactly as composed: letterbox, every layer and
+ * the debug overlay included. The PNG is always SDR: with HDR output the frame
+ * is scaled by the SDR white level and clipped. */
+void Aeron_RequestWindowScreenshot(void);
+
+/* The result of the last request: 0 while none has finished, 1 when the PNG
+ * was copied, -1 when it failed (the reason is in Aeron_RenderLastError and
+ * the log). Reading it clears it. */
+int Aeron_TakeWindowScreenshotResult(void);
+
 /* Diagnostic readback of RGBA8/BGRA8 or RGBA16_FLOAT targets, preserving the
  * source bytes without color conversion. Rows are top-to-bottom, with caller
  * supplied pitch and capacity in bytes. Submit all writes first. Blocks on a
