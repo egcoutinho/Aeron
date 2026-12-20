@@ -1,9 +1,12 @@
 #include "aeron/gpu_device.h"
+#include "aeron/image.h"
 #include "gpu_debug.h"
 #include "internal.h"
 
 #include <limits.h>
+#include <math.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(AERON_HAS_VULKAN_FP16_DEVICE_OPTIONS)
@@ -2022,6 +2025,143 @@ void Aeron_RenderBackendShutdown(void) {
 
 static int Aeron_PresentFrame(void);
 
+/* ---- Window screenshot to the clipboard ------------------------------
+ *
+ * On the frame after a request, the window's composition goes into a texture
+ * of Aeron's of the same size and format and is then copied to the window,
+ * so every layer and callback still runs once. The texture is read back and
+ * put on the clipboard as a PNG. */
+
+static uint32_t Aeron_RawReadbackBytesPerPixel(AeronTextureFormat format);
+static int Aeron_DownloadTextureSlice(const SDL_GPUTextureRegion* source, uint32_t bytes_per_pixel, void* dst,
+									  size_t pitch);
+
+typedef struct AeronScreenshotClipboard {
+	uint8_t* png;
+	size_t size;
+} AeronScreenshotClipboard;
+
+static const void* Aeron_ScreenshotClipboardData(void* userdata, const char* mime_type, size_t* size) {
+	const AeronScreenshotClipboard* shot = (const AeronScreenshotClipboard*)userdata;
+	if (!shot || !mime_type || SDL_strcmp(mime_type, "image/png") != 0) {
+		*size = 0;
+		return NULL;
+	}
+	*size = shot->size;
+	return shot->png;
+}
+
+/* SDL calls this when the clipboard is replaced, and also when setting it fails. */
+static void Aeron_ScreenshotClipboardCleanup(void* userdata) {
+	AeronScreenshotClipboard* shot = (AeronScreenshotClipboard*)userdata;
+	if (shot) {
+		free(shot->png);
+		free(shot);
+	}
+}
+
+/* The window formats a screenshot can come from: 8-bit, or the half-float
+ * format of HDR output. */
+static int Aeron_WindowFormatCanCapture(SDL_GPUTextureFormat format) {
+	return Aeron_RawReadbackBytesPerPixel(Aeron_FromSdlTextureFormat(format)) != 0;
+}
+
+static float Aeron_HalfToFloat(uint16_t half) {
+	const uint32_t sign = (uint32_t)(half >> 15) & 1u;
+	const uint32_t exponent = (uint32_t)(half >> 10) & 0x1Fu;
+	const uint32_t mantissa = (uint32_t)half & 0x3FFu;
+	float value;
+	if (exponent == 0)
+		value = ldexpf((float)mantissa, -24);
+	else if (exponent == 31)
+		value = mantissa ? 0.0f : 65504.0f; /* NaN and infinity do not matter in a screenshot */
+	else
+		value = ldexpf((float)(mantissa | 0x400u), (int)exponent - 25);
+	return sign ? -value : value;
+}
+
+/* A linear value, where 1 is white, as an sRGB-encoded byte. */
+static uint8_t Aeron_LinearToSrgbByte(float linear) {
+	if (!(linear > 0.0f))
+		return 0;
+	if (linear >= 1.0f)
+		return 255;
+	const float encoded = linear <= 0.0031308f ? 12.92f * linear : 1.055f * powf(linear, 1.0f / 2.4f) - 0.055f;
+	return (uint8_t)(encoded * 255.0f + 0.5f);
+}
+
+/* Reads `capture` back and puts it on the clipboard as a PNG. `rendered` is 0
+ * when the frame did not reach the texture. Releases the texture. */
+static void Aeron_FinishWindowScreenshot(SDL_GPUTexture* capture, int width, int height,
+										 SDL_GPUTextureFormat format, float rgb_scale, int rendered) {
+	int result = -1;
+	uint8_t* pixels = NULL;
+	uint8_t* rgb = NULL;
+
+	if (rendered) {
+		const AeronTextureFormat aeron_format = Aeron_FromSdlTextureFormat(format);
+		const int bgr_order =
+			aeron_format == AERON_TEXTURE_FORMAT_BGRA8_UNORM || aeron_format == AERON_TEXTURE_FORMAT_BGRA8_SRGB;
+		const size_t pixel_count = (size_t)width * (size_t)height;
+		const uint32_t bytes_per_pixel = Aeron_RawReadbackBytesPerPixel(aeron_format);
+		pixels = (uint8_t*)malloc(pixel_count * bytes_per_pixel);
+		rgb = (uint8_t*)malloc(pixel_count * 3u);
+		const SDL_GPUTextureRegion source = { .texture = capture, .w = (uint32_t)width, .h = (uint32_t)height, .d = 1 };
+		if (pixels && rgb && bytes_per_pixel &&
+			Aeron_DownloadTextureSlice(&source, bytes_per_pixel, pixels, (size_t)width * bytes_per_pixel)) {
+			if (bytes_per_pixel == 8) {
+				/* HDR output: linear half floats where `rgb_scale` is SDR white. The picture is
+				 * the SDR version of the frame: divided by that scale, clamped, sRGB-encoded. */
+				const uint16_t* half = (const uint16_t*)pixels;
+				const float inverse_scale = rgb_scale > 0.0f ? 1.0f / rgb_scale : 1.0f;
+				for (size_t i = 0; i < pixel_count; ++i) {
+					for (int c = 0; c < 3; ++c)
+						rgb[3 * i + (size_t)c] = Aeron_LinearToSrgbByte(Aeron_HalfToFloat(half[4 * i + (size_t)c]) * inverse_scale);
+				}
+			} else {
+				for (size_t i = 0; i < pixel_count; ++i) {
+					rgb[3 * i] = pixels[4 * i + (bgr_order ? 2 : 0)];
+					rgb[3 * i + 1] = pixels[4 * i + 1];
+					rgb[3 * i + 2] = pixels[4 * i + (bgr_order ? 0 : 2)];
+				}
+			}
+			size_t png_size = 0;
+			uint8_t* png = Aeron_ImageEncodePngRgb8(width, height, rgb, &png_size);
+			AeronScreenshotClipboard* shot = png ? (AeronScreenshotClipboard*)calloc(1, sizeof *shot) : NULL;
+			if (shot) {
+				shot->png = png;
+				shot->size = png_size;
+				static const char* const mime_types[] = { "image/png" };
+				/* From here SDL owns `shot`, even when it fails. */
+				if (SDL_SetClipboardData(Aeron_ScreenshotClipboardData, Aeron_ScreenshotClipboardCleanup, shot,
+										 mime_types, 1)) {
+					result = 1;
+				} else {
+					Aeron_SetRenderError("Could not put the screenshot on the clipboard: %s", SDL_GetError());
+				}
+			} else {
+				free(png);
+				Aeron_SetRenderError("Could not encode the window screenshot");
+			}
+		}
+	} else {
+		Aeron_SetRenderError("The window frame was not drawn, so there is no screenshot");
+	}
+	free(pixels);
+	free(rgb);
+	if (capture)
+		SDL_ReleaseGPUTexture(g_aeron.gpu_device, capture);
+	g_aeron.screenshot_result = result;
+}
+
+void Aeron_RequestWindowScreenshot(void) { g_aeron.screenshot_pending = 1; }
+
+int Aeron_TakeWindowScreenshotResult(void) {
+	const int result = g_aeron.screenshot_result;
+	g_aeron.screenshot_result = 0;
+	return result;
+}
+
 int Aeron_Present(void) {
 	const uint64_t presented_before = g_aeron.presented_frames;
 	const int xr_frame = Aeron_XrSessionRunning();
@@ -2495,6 +2635,13 @@ static int Aeron_PresentFrame(void) {
 	int image_acquired = 0;
 	int present_ok = 1;
 	int i;
+	/* A texture standing in for the window image on a screenshot frame. */
+	SDL_GPUTexture* capture_texture = NULL;
+	SDL_GPUTextureFormat capture_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+	float capture_scale = 1.0f;
+	int capture_width = 0;
+	int capture_height = 0;
+	int capture_drawn = 0;
 
 	if (!g_aeron.initialized || !g_aeron.gpu_device) {
 		Aeron_SetRenderError("Aeron_Present called without an initialized GPU device");
@@ -2663,6 +2810,35 @@ static int Aeron_PresentFrame(void) {
 		target.height = (int)swapchain_height;
 		Aeron_ComputePresentationRect(target.width, target.height, &target.content_rect);
 		target.output_rgb_scale = output_rgb_scale;
+		if (g_aeron.screenshot_pending) {
+			g_aeron.screenshot_pending = 0;
+			if (!Aeron_WindowFormatCanCapture(target.format)) {
+				Aeron_SetRenderError("Screenshots do not support this window format");
+				g_aeron.screenshot_result = -1;
+			} else {
+				SDL_GPUTextureCreateInfo capture_info;
+				SDL_zero(capture_info);
+				capture_info.type = SDL_GPU_TEXTURETYPE_2D;
+				capture_info.format = target.format;
+				capture_info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+				capture_info.width = (Uint32)target.width;
+				capture_info.height = (Uint32)target.height;
+				capture_info.layer_count_or_depth = 1;
+				capture_info.num_levels = 1;
+				capture_texture = SDL_CreateGPUTexture(g_aeron.gpu_device, &capture_info);
+				if (capture_texture) {
+					capture_format = target.format;
+					capture_scale = output_rgb_scale;
+					capture_width = target.width;
+					capture_height = target.height;
+					/* The composition goes here, and is copied to the window below. */
+					target.texture = capture_texture;
+				} else {
+					Aeron_SetRenderError("Could not create the screenshot texture: %s", SDL_GetError());
+					g_aeron.screenshot_result = -1;
+				}
+			}
+		}
 		target.sdr_decode_gamma = Aeron_OutputSdrDecodeGamma();
 		target.clear_color =
 			(SDL_FColor) { g_aeron.clear_color_rgba[0] * output_rgb_scale,
@@ -2692,6 +2868,20 @@ static int Aeron_PresentFrame(void) {
 			}
 			Aeron_DebugUiRecordDraws(command_buffer, pass.render_pass);
 			Aeron_EndComposePass(&pass);
+			if (capture_texture && present_ok) {
+				SDL_GPUBlitInfo blit;
+				SDL_zero(blit);
+				blit.source.texture = capture_texture;
+				blit.source.w = (Uint32)capture_width;
+				blit.source.h = (Uint32)capture_height;
+				blit.destination.texture = swapchain_texture;
+				blit.destination.w = (Uint32)capture_width;
+				blit.destination.h = (Uint32)capture_height;
+				blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+				blit.filter = SDL_GPU_FILTER_NEAREST;
+				SDL_BlitGPUTexture(command_buffer, &blit);
+				capture_drawn = 1;
+			}
 		}
 	}
 	AeronGpuDebug_Pop(command_buffer);
@@ -2700,6 +2890,8 @@ static int Aeron_PresentFrame(void) {
 	 * cancel it, and the headset's image is released after the submit. */
 	if (!present_ok && !image_acquired) {
 		SDL_CancelGPUCommandBuffer(command_buffer);
+		if (capture_texture)
+			Aeron_FinishWindowScreenshot(capture_texture, capture_width, capture_height, capture_format, capture_scale, 0);
 		return 0;
 	}
 	SDL_ClearError();
@@ -2719,8 +2911,13 @@ static int Aeron_PresentFrame(void) {
 		const char* error = SDL_GetError();
 		Aeron_SetRenderError("SDL_SubmitGPUCommandBuffer failed for presentation: %s",
 							 error && error[0] ? error : "<no SDL error provided>");
+		if (capture_texture)
+			Aeron_FinishWindowScreenshot(capture_texture, capture_width, capture_height, capture_format, capture_scale, 0);
 		return 0;
 	}
+	/* The screenshot frame is on the GPU queue: read it back and copy it. */
+	if (capture_texture)
+		Aeron_FinishWindowScreenshot(capture_texture, capture_width, capture_height, capture_format, capture_scale, capture_drawn);
 	g_aeron.render_data_stats.command_buffer_submission_count++;
 	if (!present_ok) {
 		return 0;
