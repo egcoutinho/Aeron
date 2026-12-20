@@ -416,6 +416,10 @@ typedef struct AeronRuntime {
 	/* The fence of the newest command buffer submitted since the last
 	 * present, which the present queries when its swapchain image arrives. */
 	AeronSharedFence* pacing_fence;
+	/* A window screenshot is asked for, and the result of the last one:
+	 * 0 none yet, 1 copied to the clipboard, -1 failed. */
+	int screenshot_pending;
+	int screenshot_result;
 	/* While a VR session runs: the fence of the newest command buffer
 	 * submitted, and the fences of the last two frames, newest first. */
 	AeronSharedFence* xr_last_fence;
