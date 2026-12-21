@@ -491,11 +491,13 @@ void AeronScene_Destroy(AeronScene3D* s) {
 	if (s->sky_sun_fs) {
 		Aeron_DestroyShader(s->sky_sun_fs);
 	}
-	if (s->fog_sky_pipe) {
-		Aeron_DestroyGraphicsPipeline(s->fog_sky_pipe);
-	}
-	if (s->fog_sky_fs) {
-		Aeron_DestroyShader(s->fog_sky_fs);
+	for (int variant = 0; variant < 4; ++variant) {
+		if (s->fog_sky_pipe[variant]) {
+			Aeron_DestroyGraphicsPipeline(s->fog_sky_pipe[variant]);
+		}
+		if (s->fog_sky_fs[variant]) {
+			Aeron_DestroyShader(s->fog_sky_fs[variant]);
+		}
 	}
 	if (s->sky_overlay_pipe) {
 		Aeron_DestroyGraphicsPipeline(s->sky_overlay_pipe);
@@ -1556,47 +1558,56 @@ static int scene_draw_sky_overlay(AeronScene3D* s, AeronCommandBuffer* cmd, Aero
 	return 1;
 }
 
-/* ---- fog over the sky (AeronScene_SetFog) ----
+/* ---- fog in front of the sky (AeronScene_SetFog) ----
  *
  * Drawn after everything on the sky and before the meshes, with the sky's
  * vertex shader and depth state, so it covers only the sky. The vertex
  * shader gets the eye-to-world rotation, so the direction is in world
  * space. Overwrites the stage-0 uniforms, so the caller binds the frame
- * uniforms again. Leaves the sky as it is when the pass can't be built. */
+ * uniforms again. Leaves the sky as it is when the pass can't be built.
+ *
+ * There is a shader for each case, so that a fog only pays for the code it
+ * uses (scene_fog_sky_impl.hlsli). */
 static void scene_draw_fog_sky(AeronScene3D* s, AeronCommandBuffer* cmd, AeronRenderPass* pass) {
-	if (!s->fog_sky_tried) {
-		s->fog_sky_tried = 1;
-		s->fog_sky_fs = scene_sky_ensure(s) ? Aeron_CreateShader(&(AeronShaderDesc) {
-												  .name = "scene_fog_sky.frag",
-												  .stage = AERON_SHADER_STAGE_FRAGMENT,
-												  .sampler_count = 1,
-												  .uniform_buffer_count = 1,
-												  .storage_texture_count = 1,
-											  })
-											: NULL;
-		if (s->fog_sky_fs) {
+	static const char* const names[4] = { "scene_fog_sky.frag", "scene_fog_sky_layer.frag",
+										  "scene_fog_sky_picture.frag", "scene_fog_sky_layer_picture.frag" };
+	uint32_t picture_dims[2] = { 1u, 1u };
+	AeronTexture* picture = AeronSceneFogVolume_Picture(s, picture_dims);
+	const int variant = (s->fog_layer_set ? 1 : 0) + (picture ? 2 : 0);
+	if (!s->fog_sky_tried[variant]) {
+		s->fog_sky_tried[variant] = 1;
+		s->fog_sky_fs[variant] = scene_sky_ensure(s) ? Aeron_CreateShader(&(AeronShaderDesc) {
+														   .name = names[variant],
+														   .stage = AERON_SHADER_STAGE_FRAGMENT,
+														   .sampler_count = picture ? 2 : 1,
+														   .uniform_buffer_count = 1,
+														   .storage_texture_count = picture ? 0 : 1,
+													   })
+													 : NULL;
+		if (s->fog_sky_fs[variant]) {
 			const AeronBlendStateDesc blend = {
 				.enabled = 1,
-				.src_color = AERON_BLEND_SRC_ALPHA,
+				.src_color = AERON_BLEND_ONE,
 				.dst_color = AERON_BLEND_ONE_MINUS_SRC_ALPHA,
 				.color_op = AERON_BLEND_OP_ADD,
 				.src_alpha = AERON_BLEND_ZERO,
 				.dst_alpha = AERON_BLEND_ONE,
 				.alpha_op = AERON_BLEND_OP_ADD,
 			};
-			s->fog_sky_pipe = scene_sky_pipeline(s, s->fog_sky_fs, blend);
+			s->fog_sky_pipe[variant] = scene_sky_pipeline(s, s->fog_sky_fs[variant], blend);
 		}
-		if (!s->fog_sky_pipe) {
-			Aeron_LogWarn("aeron.scene", "can't draw the fog over the sky; the sky stays clear");
+		if (!s->fog_sky_pipe[variant]) {
+			Aeron_LogWarn("aeron.scene", "can't draw the fog in front of the sky; the sky stays clear");
 		}
 	}
-	if (!s->fog_sky_pipe) {
+	if (!s->fog_sky_pipe[variant]) {
 		return;
 	}
 
 	struct {
 		AeronSceneFogGPU fog;
 		float world_to_cube[3][4];
+		float picture_size[4];
 	} fsu;
 
 	memset(&fsu, 0, sizeof fsu);
@@ -1610,12 +1621,18 @@ static void scene_draw_fog_sky(AeronScene3D* s, AeronCommandBuffer* cmd, AeronRe
 		}
 	}
 	static const float identity[9] = { 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f };
-	Aeron_GpuDebugPush(cmd, "Fog over the sky");
-	Aeron_BindGraphicsPipeline(pass, s->fog_sky_pipe);
+	Aeron_GpuDebugPush(cmd, "Sky fog composite");
+	Aeron_BindGraphicsPipeline(pass, s->fog_sky_pipe[variant]);
 	Aeron_BindTextureSampler(pass, AERON_SHADER_STAGE_FRAGMENT, 0,
 							 specular ? s->pbr_environment.specular : AeronSceneInternal_WhiteCubeTexture(),
 							 specular ? s->pbr_environment.sampler : s->pbr_sampler);
-	AeronSceneFogVolume_Bind(s, pass, AERON_SHADER_STAGE_FRAGMENT);
+	if (picture) {
+		fsu.picture_size[0] = (float)picture_dims[0];
+		fsu.picture_size[1] = (float)picture_dims[1];
+		Aeron_BindTextureSampler(pass, AERON_SHADER_STAGE_FRAGMENT, 1, picture, s->fog_history_sampler);
+	} else {
+		AeronSceneFogVolume_Bind(s, pass, AERON_SHADER_STAGE_FRAGMENT);
+	}
 	scene_sky_bind_vs(s, pass, identity);
 	Aeron_BindUniformData(pass, AERON_SHADER_STAGE_FRAGMENT, 0, &fsu, sizeof fsu);
 	Aeron_Draw(pass, 3, 0);
@@ -1855,10 +1872,10 @@ void AeronScene_SetEmissiveLightSettings(AeronScene3D* s, const AeronSceneEmissi
 		return;
 	s->emissive_light.strength = emissive_light_strength(settings->strength);
 	s->emissive_light.static_strength = emissive_light_strength(settings->static_strength);
-	s->emissive_light.static_levels =
-		settings->static_levels < 0 ? 0
-									: settings->static_levels > AERON_GLTF_MAX_LODS ? AERON_GLTF_MAX_LODS
-																					 : settings->static_levels;
+	s->emissive_light.static_levels = settings->static_levels < 0 ? 0
+									  : settings->static_levels > AERON_GLTF_MAX_LODS
+										  ? AERON_GLTF_MAX_LODS
+										  : settings->static_levels;
 }
 
 void AeronScene_SetPbrEnvironment(AeronScene3D* s, const AeronScenePbrEnvironment* environment) {
@@ -2712,19 +2729,14 @@ static float scene_instance_px_per_unit(const AeronScene3D* s, const AeronSceneM
  * detail (scene_lod_fog_share). */
 #define SCENE_LOD_FOG_MAX_SCALE 8.0f
 
-/* The share of an instance's contrast that the fog keeps at `distance` from
- * the camera, from 0 to 1 (1 without fog). The fog blends the instance and
- * what's behind it into its own colour, so an error in the instance's shape
- * shows only this much. It counts the fog alone, without the clouds and with
- * all of the clear space around the camera taken out, so the real share can
- * only be smaller. */
-static float scene_lod_fog_share(const AeronScene3D* s, float distance) {
-	if (!s->fog_set || !(s->fog_density > 0.0f)) {
-		return 1.0f;
-	}
-	float fogged = s->fog_range > 0.0f ? fminf(distance, s->fog_range) : distance;
-	fogged -= s->fog.start > 0.0f ? s->fog.start : 0.0f;
-	return fogged > 0.0f ? expf(-s->fog_density * fogged) : 1.0f;
+/* Returns the share of an instance's contrast that the fog keeps, from 0 to 1
+ * (1 without fog). The fog blends the instance and what's behind it into its
+ * own colour, so an error in the instance's shape shows only this much. `box`
+ * is the instance's world box, or NULL, and `distance` is the distance to its
+ * nearest point. This uses the least fogged part of the box, so the real
+ * share can only be smaller. */
+static float scene_lod_fog_share(const AeronScene3D* s, const AeronSceneInstanceBox* box, float distance) {
+	return box ? expf(-AeronSceneInternal_FogLeastDepth(s, box, distance)) : 1.0f;
 }
 
 /* The instance's world box from the frame's cache (AeronSceneStorage_Prepare),
@@ -2761,12 +2773,12 @@ static void scene_choose_lods(AeronScene3D* s) {
 		if (choose && mesh->lod_count && s->lod_force >= 0) {
 			level = (uint32_t)s->lod_force < mesh->lod_count ? (uint32_t)s->lod_force : mesh->lod_count;
 		} else if (choose && mesh->lod_count && !instance->full_detail) {
+			const AeronSceneInstanceBox* box = scene_instance_cached_world_box(s, i);
 			float distance;
-			const float px_per_unit = scene_instance_px_per_unit(
-				s, instance, scene_instance_cached_world_box(s, i), focal_px, &distance);
+			const float px_per_unit = scene_instance_px_per_unit(s, instance, box, focal_px, &distance);
 			const float max_error_px =
 				s->lod_max_error_px *
-				fminf(1.0f / fmaxf(scene_lod_fog_share(s, distance), 1e-6f), SCENE_LOD_FOG_MAX_SCALE);
+				fminf(1.0f / fmaxf(scene_lod_fog_share(s, box, distance), 1e-6f), SCENE_LOD_FOG_MAX_SCALE);
 			while (level < mesh->lod_count && mesh->lod_error[level] * px_per_unit <= max_error_px) {
 				level++;
 			}
@@ -3786,11 +3798,11 @@ int AeronScene_RenderView(AeronScene3D* s, AeronCommandBuffer* cmd, int view) {
 		return scene_render_failure(s, cmd, "Scene AO history resource preparation failed");
 	}
 	const int msaa_active = s->sample_count != AERON_SAMPLE_COUNT_1;
-	/* Volume effects, six-way sprites and particles read the scene's depth
-	 * before the colour pass. */
+	/* Volume effects, six-way sprites, particles and the clouds of the fog read
+	 * the scene's depth before the colour pass. */
 	const int prepass_active = visibility_active || mb_active || s->temporal_active || msaa_active ||
 							   AeronSceneVolumeFx_Drawn(s) || AeronSceneSpritesFx_Wanted(s) ||
-							   AeronSceneParticlesFx_Wanted(s);
+							   AeronSceneParticlesFx_Wanted(s) || AeronSceneFogVolume_NeedsDepth(s);
 	s->screen_layer_active = scene_screen_layer_wanted(s);
 	const int mb_regen = mb_active && s->mb_velocity_regen;
 	const int velocity_write = mb_regen || s->temporal_active || (ao_history && s->mb_velocity_regen);
@@ -3905,6 +3917,7 @@ int AeronScene_RenderView(AeronScene3D* s, AeronCommandBuffer* cmd, int view) {
 		if (!AeronSceneParticlesFx_Draw(s, cmd)) {
 			return scene_render_failure(s, cmd, "Scene particle recording failed");
 		}
+		AeronSceneFogVolume_BuildPictures(s, cmd);
 
 		/* ---- Forward color pass. At 1x it reuses the prepass depth, and the
 		 * opaque instances test it with EQUAL and don't write it. With MSAA

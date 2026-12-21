@@ -179,7 +179,7 @@ typedef struct CaptureVolumeEffects {
 	/* ambient: the radiance of a uniform environment around the scene (0: none) */
 	float ambient;
 	/* fog: a plain fog for the explosions' tests (visibility 0: none), drawn at
-	 * fog_quality (0 the formula, 1 to 3 the volume) */
+	 * fog_quality (0 the formula, 1 and 2 the volume) */
 	float fog_visibility, fog_color[3];
 	int fog_quality;
 	AeronSceneVolumeEffectLighting lighting;

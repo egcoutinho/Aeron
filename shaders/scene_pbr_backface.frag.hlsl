@@ -30,9 +30,9 @@ float4 main(float4 position : SV_Position, float3 world_pos : TEXCOORD0) : SV_Ta
 	if (fs_fog.params.x > 0.0f) {
 		float3 to_surface = world_pos - fs_cluster_camera_position;
 		float  distance   = length(to_surface);
-		float  past       = scene_fog_distance_past_volume(fs_fog, to_surface, distance);
+		float2 depths     = scene_fog_depths(fs_fog, to_surface, distance);
 		float3 fog_color  = float3(0.0f, 0.0f, 0.0f);
-		[branch] if (past > 0.0f) {
+		[branch] if (depths.y > 0.0f) {
 			float3 direction = to_surface / max(distance, 1.0e-6f);
 			float3 sky       = float3(0.0f, 0.0f, 0.0f);
 			[branch] if (fs_fog.params.z > 0.0f) {
@@ -45,7 +45,7 @@ float4 main(float4 position : SV_Position, float3 world_pos : TEXCOORD0) : SV_Ta
 			}
 			fog_color = scene_fog_color(fs_fog, direction, sky);
 		}
-		color = scene_fog_apply_point(g_fog_volume, fs_fog, color, to_surface, past, fog_color);
+		color = scene_fog_apply_point(g_fog_volume, fs_fog, color, to_surface, depths, fog_color);
 	}
 	return float4(color, 1.0f);
 }

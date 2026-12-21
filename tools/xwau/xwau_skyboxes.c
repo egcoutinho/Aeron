@@ -9,6 +9,7 @@
 
 #include "classic_radiance.h"
 #include "util.h"
+#include "xwau_clouds.h"
 #include "xwau_config.h"
 #include "xwau_cube_faces.h"
 #include "xwau_missions.h"
@@ -126,6 +127,7 @@ typedef struct SkyRegion {
 	long definition; /* -1: no cube */
 	float rotation[3];
 	bool overlay_without_sky;
+	AeronEnvironmentFog fog; /* the region's [Clouds] */
 } SkyRegion;
 
 typedef struct SkyList {
@@ -405,43 +407,17 @@ static bool read_region(SkyState* st, const XwauLines* lines, int r, const SkyAl
 	return true;
 }
 
-/* Reads the [SkyBoxes] section of mission `dir`/`name`. Returns false when
- * out of memory; *found is false when the mission has no section. */
-static bool read_mission(SkyState* st, const char* dir, const char* name, SkyMission* out, bool* found) {
-	char base[256], rel[300], ini[1024];
-	*found = false;
-	if (!PathFormat(base, sizeof base, "%s/%s", dir, name) || !PathFormat(rel, sizeof rel, "%s.ini", base))
-		return true;
-	XwauLines lines = { 0 };
-	if (!XwauLines_Read(Xwau_FindFile(st->game, rel, ini, sizeof ini) ? ini : NULL, "SkyBoxes",
-						XWAU_RULES_CPP, &lines))
-		return false;
-	if (!lines.count) {
-		XwauLines_Free(&lines);
-		return true;
-	}
-	/* Leave out a mission that neither the mod nor the game has, before its
-	   environments and folders are added. */
-	char tie_rel[300], tie[1024];
-	if (!PathFormat(tie_rel, sizeof tie_rel, "%s.tie", base) ||
-		(!Xwau_FindFile(st->game, tie_rel, tie, sizeof tie) &&
-		 !Xwau_FindFile(st->stock_game, tie_rel, tie, sizeof tie))) {
-		XwauLines_Free(&lines);
-		return true;
-	}
-	*found = true;
-	memset(out, 0, sizeof *out);
-	char lower_dir[64];
-	LowerCopy(lower_dir, sizeof lower_dir, dir);
-	snprintf(out->key, sizeof out->key, "%s/%s.tie", lower_dir, name);
-	report_unknown_keys(&lines);
-	read_list(&lines, "DisabledBackdrops", base, &out->disabled);
-	read_list(&lines, "EnabledBackdrops", base, &out->enabled);
+/* Reads the [SkyBoxes] lines of mission `base` into the regions, hide list and
+ * show list of `out`. Returns false when out of memory. */
+static bool read_skyboxes(SkyState* st, const XwauLines* lines, const char* base, SkyMission* out) {
+	report_unknown_keys(lines);
+	read_list(lines, "DisabledBackdrops", base, &out->disabled);
+	read_list(lines, "EnabledBackdrops", base, &out->enabled);
 
 	char all_written[512], all_found[1024], overlay[600], overlay_found[1024];
-	XwauLines_Value(&lines, "AllRegions", XWAU_RULES_CPP, all_written, sizeof all_written);
+	XwauLines_Value(lines, "AllRegions", XWAU_RULES_CPP, all_written, sizeof all_written);
 	const bool all_loads = folder_loads(st->game, all_written, all_found, sizeof all_found);
-	XwauLines_Value(&lines, "AllRegionsOverlay", XWAU_RULES_CPP, overlay, sizeof overlay);
+	XwauLines_Value(lines, "AllRegionsOverlay", XWAU_RULES_CPP, overlay, sizeof overlay);
 	if (!overlay[0] && all_written[0])
 		snprintf(overlay, sizeof overlay, "%s_overlay", all_written);
 	SkyAllRegions all = {
@@ -452,14 +428,72 @@ static bool read_mission(SkyState* st, const char* dir, const char* name, SkyMis
 	for (int axis = 0; axis < 3; ++axis) {
 		char name[64];
 		snprintf(name, sizeof name, "AllRegionsRotation%c", 'X' + axis);
-		all.angles[axis] = sky_float(&lines, name, 0.0f);
+		all.angles[axis] = sky_float(lines, name, 0.0f);
 		snprintf(name, sizeof name, "AllRegionsOverlayRotation%c", 'X' + axis);
-		all.overlay_angles[axis] = sky_float(&lines, name, all.angles[axis]);
+		all.overlay_angles[axis] = sky_float(lines, name, all.angles[axis]);
 	}
 	bool ok = true;
 	for (int r = 0; ok && r < SKY_REGIONS; ++r)
-		ok = read_region(st, &lines, r, &all, base, &out->regions[r]);
-	XwauLines_Free(&lines);
+		ok = read_region(st, lines, r, &all, base, &out->regions[r]);
+	return ok;
+}
+
+/* Reads the [Clouds] lines of a mission into the regions of `out`, after their
+ * skyboxes. `tie` is the path of its .TIE file, which has the lights. A region
+ * without a skybox gets no fog, because it has no environment to put it in. */
+static void read_clouds(const XwauLines* lines, const char* tie, SkyMission* out) {
+	if (lines->count == 0)
+		return;
+	size_t group_count = 0;
+	XwauTieFlightGroup* groups = XwauTie_FlightGroups(tie, &group_count);
+	for (int r = 0; r < SKY_REGIONS; ++r) {
+		float light[3];
+		AeronEnvironmentFog fog;
+		XwauTie_RegionLight(groups, group_count, r, light);
+		XwauClouds_Read(lines, r, light, &fog);
+		if (!fog.enabled)
+			continue;
+		if (out->regions[r].definition < 0) {
+			ReportUnsupported("[Clouds] in a region without a skybox");
+			continue;
+		}
+		XwauClouds_ReportKeys(lines, r);
+		out->regions[r].fog = fog;
+	}
+	free(groups);
+}
+
+/* Reads the [SkyBoxes] and [Clouds] sections of mission `dir`/`name`. Returns
+ * false when out of memory. *found is false when the mission has no
+ * [SkyBoxes]. */
+static bool read_mission(SkyState* st, const char* dir, const char* name, SkyMission* out, bool* found) {
+	char base[256], rel[300], tie_rel[300], tie[1024], path[1024];
+	*found = false;
+	/* Leave out a mission that neither the mod nor the game has, before its
+	   environments and folders are added. */
+	if (!PathFormat(base, sizeof base, "%s/%s", dir, name) || !PathFormat(rel, sizeof rel, "%s.ini", base) ||
+		!PathFormat(tie_rel, sizeof tie_rel, "%s.tie", base) ||
+		(!Xwau_FindFile(st->game, tie_rel, tie, sizeof tie) &&
+		 !Xwau_FindFile(st->stock_game, tie_rel, tie, sizeof tie)))
+		return true;
+	const char* ini = Xwau_FindFile(st->game, rel, path, sizeof path) ? path : NULL;
+	XwauLines skyboxes = { 0 }, clouds = { 0 };
+	bool ok = XwauLines_Read(ini, "SkyBoxes", XWAU_RULES_CPP, &skyboxes) &&
+			  XwauLines_Read(ini, "Clouds", XWAU_RULES_CPP, &clouds);
+	if (ok) {
+		memset(out, 0, sizeof *out);
+		char lower_dir[64];
+		LowerCopy(lower_dir, sizeof lower_dir, dir);
+		snprintf(out->key, sizeof out->key, "%s/%s.tie", lower_dir, name);
+		for (int r = 0; r < SKY_REGIONS; ++r)
+			out->regions[r].definition = -1;
+		*found = skyboxes.count > 0;
+		ok = !*found || read_skyboxes(st, &skyboxes, base, out);
+	}
+	if (ok)
+		read_clouds(&clouds, tie, out);
+	XwauLines_Free(&skyboxes);
+	XwauLines_Free(&clouds);
 	return ok;
 }
 
@@ -613,6 +647,8 @@ static void write_missions(const SkyState* st, TextBuffer* f) {
 			}
 			TextAppend(f, "          backdrops: keep\n          backdrop_light_scale: %g\n",
 					   (double)SKY_BACKDROP_LIGHT_SCALE);
+			if (region->fog.enabled)
+				XwauClouds_Write(&region->fog, f);
 			/* EnabledBackdrops = ALL turns hiding off. */
 			if (mission->enabled.all) {
 				TextAppend(f, "          show_backdrops: all\n");
@@ -691,7 +727,7 @@ bool XwauSkyboxes_Write(const char* game, const char* stock_game, const char* ma
 	}
 	for (size_t d = 0; ok && d < sizeof kMissionDirs / sizeof kMissionDirs[0]; ++d)
 		ok = add_death_star_missions(&st, kMissionDirs[d]);
-	size_t with_sky = 0, without = 0, overlays = 0;
+	size_t with_sky = 0, without = 0, overlays = 0, with_clouds = 0;
 	for (size_t m = 0; m < st.mission_count; ++m) {
 		if (st.missions[m].death_star)
 			continue;
@@ -699,6 +735,7 @@ bool XwauSkyboxes_Write(const char* game, const char* stock_game, const char* ma
 			const SkyRegion* region = &st.missions[m].regions[r];
 			with_sky += region->definition >= 0;
 			without += region->definition < 0;
+			with_clouds += region->fog.enabled;
 			overlays += region->definition >= 0 && st.definitions[region->definition].overlay >= 0;
 			if (region->overlay_without_sky)
 				ReportUnsupported("a [SkyBoxes] overlay in a region without a cube");
@@ -735,6 +772,8 @@ bool XwauSkyboxes_Write(const char* game, const char* stock_game, const char* ma
 						 st.death_star_count);
 		if (overlays)
 			ReportDetail(NULL, "%zu regions have an overlay", overlays);
+		if (with_clouds)
+			ReportDetail(NULL, "%zu regions have clouds", with_clouds);
 	}
 	free(st.folders);
 	free(st.definitions);

@@ -127,9 +127,9 @@ typedef struct AeronScenePbrEmissionVsBlock {
 	float _pad1;
 	float depth_map[4]; /* only for the bloom draw */
 	AeronSceneFogGPU fog;
-} AeronScenePbrEmissionVsBlock; /* 304 B */
+} AeronScenePbrEmissionVsBlock; /* 336 B */
 
-typedef char AeronScenePbrEmissionVsBlockSizeCheck[sizeof(AeronScenePbrEmissionVsBlock) == 304 ? 1 : -1];
+typedef char AeronScenePbrEmissionVsBlockSizeCheck[sizeof(AeronScenePbrEmissionVsBlock) == 336 ? 1 : -1];
 
 /* The widest an emission_only instance gets, as a multiple of its real
  * width. A ribbon seen almost edge-on is about invisible anyway, and
@@ -188,6 +188,8 @@ typedef enum PbrMeshFeature {
 /* The model fragment shaders' storage texture slot of the BRDF table, after
  * the fog volume and the effects' opacity targets. */
 #define PBR_BRDF_LUT_STORAGE_SLOT (1u + AERON_SCENE_EFFECTS_OPACITY_SLOTS)
+/* The slot of the picture of the fog in front of ships. It is the last one. */
+#define PBR_FOG_SHIPS_STORAGE_SLOT (PBR_BRDF_LUT_STORAGE_SLOT + 1u)
 
 typedef struct PbrMeshVariant {
 	const char* name;
@@ -211,17 +213,18 @@ static AeronShader* pbr_mesh_shader(uint32_t features) {
 			continue;
 		}
 		/* Resource counts. They must match scene_pbr_mesh_impl.hlsli. The
-		 * base shader uses 12 textures (slot 9 unused), 5 storage textures
-		 * (the fog volume, the effects' opacity targets and the BRDF table),
-		 * 3 uniform blocks and 7 storage buffers. Animation adds 2 textures,
-		 * 1 uniform block and 1 storage buffer. Probes add 2 textures. Debug
-		 * views add 1 texture (the lightmap at t12) and 1 uniform block. */
+		 * base shader uses 12 textures (slot 9 unused), 6 storage textures
+		 * (the fog volume, the effects' opacity targets, the BRDF table and
+		 * the picture of the fog in front of ships), 3 uniform blocks and 7
+		 * storage buffers. Animation adds 2 textures, 1 uniform block and 1
+		 * storage buffer. Probes add 2 textures. Debug views add 1 texture
+		 * (the lightmap at t12) and 1 uniform block. */
 		const uint32_t anim = (features & (AERON_PBR_FEATURE_ANIM | AERON_PBR_FEATURE_DETAILS)) != 0;
 		const uint32_t probes = (features & (AERON_PBR_FEATURE_PROBES | AERON_PBR_FEATURE_MIRROR)) != 0;
 		const uint32_t debug = (features & AERON_PBR_FEATURE_DEBUG) != 0;
 		return pbr_shader_with_storage_textures(k_pbr_mesh_variants[i].name,
 												12 + 2 * anim + 2 * probes + debug, 3 + anim + debug,
-												7 + anim, PBR_BRDF_LUT_STORAGE_SLOT + 1);
+												7 + anim, PBR_FOG_SHIPS_STORAGE_SLOT + 1u);
 	}
 	return NULL;
 }
@@ -1660,6 +1663,8 @@ static void pbr_bind_ao(struct AeronScene3D* s, AeronRenderPass* pass, AeronText
 	AeronSceneEffects_BindOpacity(s, pass, AERON_SHADER_STAGE_FRAGMENT, 1);
 	Aeron_BindStorageTexture(pass, AERON_SHADER_STAGE_FRAGMENT, PBR_BRDF_LUT_STORAGE_SLOT,
 							 AeronSceneInternal_BrdfLutTexture());
+	Aeron_BindStorageTexture(pass, AERON_SHADER_STAGE_FRAGMENT, PBR_FOG_SHIPS_STORAGE_SLOT,
+							 AeronSceneFogVolume_Ships(s));
 	/* Screen surfaces: the captured graphics and text (t10, t11) and the
 	 * frame's sources (storage 6). */
 	pbr_bind_screen_textures(s, pass);

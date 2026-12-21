@@ -13,6 +13,7 @@
 
 #include <imgui.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,6 +68,77 @@ void copy_yaml(const EnvSlot* slot) {
 	free(d);
 }
 
+float linear_to_srgb(float value) {
+	return value <= 0.0031308f ? value * 12.92f : 1.055f * powf(value, 1.0f / 2.4f) - 0.055f;
+}
+
+float srgb_to_linear(float value) {
+	return value <= 0.04045f ? value / 12.92f : powf((value + 0.055f) / 1.055f, 2.4f);
+}
+
+float peak_of(const float color[3]) { return fmaxf(color[0], fmaxf(color[1], color[2])); }
+
+/* Edits a linear color that `intensity` multiplies. The fields hold the linear
+ * values, as in the file. ImGui's colors are sRGB values, so the swatch and
+ * the picker get the color in sRGB. They then look like the result, and the
+ * hex code is the same as in a paint program, but the picker's RGB values
+ * aren't the ones in the file. The picker can't show channels above 1, so it
+ * moves what is above 1 into `intensity`. */
+bool color_editor(const char* label, float color[3], float* intensity, float max_intensity) {
+	const float scale = fmaxf(peak_of(color), 1.0f);
+	const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+	ImGui::PushID(label);
+	ImGui::SetNextItemWidth(ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - spacing);
+	bool changed =
+		ImGui::DragFloat3("##values", color, 0.005f, 0.0f, scale, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+	float shown[3];
+	for (int c = 0; c < 3; ++c)
+		shown[c] = linear_to_srgb(color[c] / scale);
+	ImGui::SameLine(0.0f, spacing);
+	if (ImGui::ColorButton("##swatch", ImVec4(shown[0], shown[1], shown[2], 1.0f),
+						   ImGuiColorEditFlags_NoTooltip))
+		ImGui::OpenPopup("picker");
+	ImGui::SameLine(0.0f, spacing);
+	ImGui::TextUnformatted(label);
+	if (ImGui::BeginPopup("picker")) {
+		ImGui::SetNextItemWidth(ImGui::GetFrameHeight() * 12.0f);
+		if (ImGui::ColorPicker3("##picker", shown, ImGuiColorEditFlags_Float)) {
+			for (int c = 0; c < 3; ++c)
+				color[c] = srgb_to_linear(fminf(fmaxf(shown[c], 0.0f), 1.0f));
+			*intensity = fminf(*intensity * scale, max_intensity);
+			changed = true;
+		}
+		ImGui::EndPopup();
+	}
+	ImGui::PopID();
+	return changed;
+}
+
+/* The ambient fill is a single radiance in the file, so its brightest channel
+ * is the brightness, and the picker only changes the hue and the saturation. */
+bool ambient_fill_editor(float fill[3]) {
+	/* The window keeps the color, because a fill of 0 has none. */
+	ImGuiStorage* storage = ImGui::GetStateStorage();
+	const ImGuiID ids[3] = { ImGui::GetID("fill_r"), ImGui::GetID("fill_g"), ImGui::GetID("fill_b") };
+	float brightness = peak_of(fill);
+	float color[3];
+	for (int c = 0; c < 3; ++c)
+		color[c] = brightness > 0.0f ? fill[c] / brightness : storage->GetFloat(ids[c], 1.0f);
+	bool changed = color_editor("Ambient fill", color, &brightness, AERON_ENV_MAX_RADIANCE);
+	changed |=
+		ImGui::SliderFloat("Ambient intensity", &brightness, 0.0f, AERON_ENV_MAX_RADIANCE, "%.3f W/m^2/sr",
+						   ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SetItemTooltip("How bright the ambient fill's color is.");
+	const float peak = peak_of(color);
+	if (!changed || !(peak > 0.0f))
+		return false;
+	for (int c = 0; c < 3; ++c) {
+		storage->SetFloat(ids[c], color[c] / peak);
+		fill[c] = color[c] / peak * brightness;
+	}
+	return true;
+}
+
 bool light_editor(EnvSlot* slot, uint32_t index) {
 	AeronEnvironmentDefinition* s = &slot->prepared.settings;
 	AeronEnvironmentLightDefinition* d = &s->lights[index];
@@ -79,8 +151,7 @@ bool light_editor(EnvSlot* slot, uint32_t index) {
 		ImGui::SetItemTooltip("Toward the light, in the sky image's axes. In the world: %.3f %.3f %.3f.",
 							  (double)l->direction_world[0], (double)l->direction_world[1],
 							  (double)l->direction_world[2]);
-		changed |= ImGui::ColorEdit3("Color (linear)", d->color_linear,
-									 ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+		changed |= color_editor("Color", d->color_linear, &d->intensity, AERON_ENV_MAX_LIGHT_INTENSITY);
 		changed |= ImGui::SliderFloat("Intensity", &d->intensity, 0.0f, AERON_ENV_MAX_LIGHT_INTENSITY,
 									  "%.3f W/m^2", ImGuiSliderFlags_Logarithmic);
 		changed |= ImGui::SliderFloat("Angular radius", &d->angular_radius_degrees, 0.01f, 5.0f, "%.3f deg");
@@ -117,6 +188,89 @@ bool light_editor(EnvSlot* slot, uint32_t index) {
 	return changed;
 }
 
+bool fog_layer_editor(AeronEnvironmentFog* fog) {
+	AeronEnvironmentFogLayer* layer = &fog->layer;
+	bool changed = false;
+	ImGui::PushID("layer");
+	static const char* side_names[] = { "Off", "Above", "Below" };
+	int side = layer->side;
+	if (ImGui::Combo("Layer", &side, side_names, 3)) {
+		layer->side = static_cast<AeronEnvironmentFogLayerSide>(side);
+		if (side != AERON_ENV_FOG_LAYER_NONE && !(layer->fade_m >= AERON_ENV_FOG_MIN_FADE)) {
+			layer->fade_m = AERON_ENV_FOG_DEFAULT_FADE;
+			layer->up[2] = 1.0f;
+			layer->clouds_opacity = fog->clouds.opacity;
+		}
+		changed = true;
+	}
+	ImGui::SetItemTooltip("Changes the fog above or below an altitude.\n"
+						  "The main settings then apply to the other side.");
+	if (layer->side == AERON_ENV_FOG_LAYER_NONE) {
+		ImGui::PopID();
+		return changed;
+	}
+	ImGui::Indent();
+	const double altitude_min = -AERON_ENV_FOG_MAX_ALTITUDE;
+	const double altitude_max = AERON_ENV_FOG_MAX_ALTITUDE;
+	changed |= ImGui::DragScalar("Altitude", ImGuiDataType_Double, &layer->altitude_m, 5.0f, &altitude_min,
+								 &altitude_max, "%.0f m", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SetItemTooltip("The fog starts to change at this altitude.");
+	changed |= ImGui::SliderFloat("Fade", &layer->fade_m, AERON_ENV_FOG_MIN_FADE, AERON_ENV_FOG_MAX_FADE,
+								  "%.0f m", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SetItemTooltip("The fog changes over this height, %s from the altitude.",
+						  layer->side == AERON_ENV_FOG_LAYER_ABOVE ? "upward" : "downward");
+	/* Ignore an edit that makes the direction zero, which isn't valid. */
+	float up[3] = { layer->up[0], layer->up[1], layer->up[2] };
+	if (ImGui::DragFloat3("Up", up, 0.005f, -1.0f, 1.0f, "%.3f") &&
+		up[0] * up[0] + up[1] * up[1] + up[2] * up[2] > 1e-6f) {
+		memcpy(layer->up, up, sizeof layer->up);
+		changed = true;
+	}
+	ImGui::SetItemTooltip("Altitudes are measured along this direction, in the world's axes.\n"
+						  "Its length doesn't matter.");
+	bool no_fog = !(layer->visibility_m > 0.0f);
+	if (ImGui::Checkbox("No fog", &no_fog)) {
+		/* Start with a haze much thinner than the main fog. */
+		const float haze = fog->visibility_m * 10.0f;
+		layer->visibility_m = no_fog                                ? 0.0f
+							  : haze > AERON_ENV_FOG_MAX_VISIBILITY ? AERON_ENV_FOG_MAX_VISIBILITY
+																	: haze;
+		changed = true;
+	}
+	ImGui::BeginDisabled(no_fog);
+	changed |= ImGui::SliderFloat("Visibility", &layer->visibility_m, AERON_ENV_FOG_MIN_VISIBILITY,
+								  AERON_ENV_FOG_MAX_VISIBILITY, no_fog ? "none" : "%.0f m",
+								  ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+	ImGui::EndDisabled();
+	ImGui::BeginDisabled(!fog->clouds.enabled);
+	changed |= ImGui::SliderFloat("Coverage", &layer->clouds_coverage, 0.0f, 1.0f, "%.2f",
+								  ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SetItemTooltip("The share of space that clouds fill on this side. 0 means no clouds.");
+	changed |= ImGui::SliderFloat("Cloud opacity", &layer->clouds_opacity, 0.0f,
+								  AERON_ENV_FOG_MAX_CLOUD_OPACITY, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::EndDisabled();
+	ImGui::Unindent();
+	ImGui::PopID();
+	return changed;
+}
+
+bool cloud_shapes_editor(AeronEnvironmentFogClouds* clouds) {
+	bool changed = false;
+	/* More turbulence than this has no effect. */
+	const float most = fminf(AERON_SCENE_FOG_MAX_TURBULENCE * clouds->size_m, AERON_ENV_FOG_MAX_TURBULENCE);
+	changed |= ImGui::SliderFloat("Turbulence", &clouds->turbulence_mps, 0.0f, most, "%.2f m/s",
+								  ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SetItemTooltip("How fast eddies move and reshape the clouds. 0 keeps their shapes fixed.\n"
+						  "The most is 1%% of the cloud size. The clouds jump while you move this.");
+	ImGui::BeginDisabled(!(clouds->turbulence_mps > 0.0f));
+	changed |= ImGui::DragFloat("Rise", &clouds->rise_mps, 0.1f, -AERON_ENV_FOG_MAX_RISE,
+								AERON_ENV_FOG_MAX_RISE, "%.1f m/s", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SetItemTooltip("How fast medium puffs rise. Small puffs rise 2.5 times as fast, and large\n"
+						  "shapes a third as fast. Needs some turbulence.");
+	ImGui::EndDisabled();
+	return changed;
+}
+
 /* The fog's settings. Taking the color from the sky needs the specular
  * cube. */
 bool fog_editor(AeronEnvironmentFog* fog, bool has_specular) {
@@ -127,8 +281,12 @@ bool fog_editor(AeronEnvironmentFog* fog, bool has_specular) {
 		if (fog->enabled && !(fog->visibility_m >= AERON_ENV_FOG_MIN_VISIBILITY)) {
 			fog->visibility_m = 10000.0f;
 			fog->color_from_sky = has_specular;
+			fog->intensity = AERON_ENV_FOG_DEFAULT_INTENSITY;
+			for (float& channel : fog->color_linear)
+				channel = 1.0f;
 			fog->start_m = AERON_ENV_FOG_DEFAULT_START;
 			fog->lights = AERON_ENV_FOG_DEFAULT_LIGHTS;
+			fog->sun_glow = AERON_ENV_FOG_DEFAULT_SUN_GLOW;
 		}
 		changed = true;
 	}
@@ -140,18 +298,19 @@ bool fog_editor(AeronEnvironmentFog* fog, bool has_specular) {
 	bool from_sky = fog->color_from_sky && has_specular;
 	if (ImGui::Checkbox("Color from the sky", &from_sky)) {
 		fog->color_from_sky = from_sky;
+		/* The color is black when the file has none. White shows the fog. */
+		if (!from_sky && peak_of(fog->color_linear) <= 0.0f)
+			for (float& channel : fog->color_linear)
+				channel = 1.0f;
 		changed = true;
 	}
 	ImGui::EndDisabled();
 	ImGui::BeginDisabled(fog->color_from_sky && has_specular);
-	if (ImGui::ColorEdit3("Color (linear)##fog", fog->color_linear,
-						  ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
-		for (int c = 0; c < 3; ++c)
-			fog->color_linear[c] = fog->color_linear[c] < 0.0f                     ? 0.0f
-								   : fog->color_linear[c] > AERON_ENV_MAX_RADIANCE ? AERON_ENV_MAX_RADIANCE
-																				   : fog->color_linear[c];
-		changed = true;
-	}
+	changed |= color_editor("Color", fog->color_linear, &fog->intensity, AERON_ENV_MAX_RADIANCE);
+	changed |=
+		ImGui::SliderFloat("Intensity##fog", &fog->intensity, 0.0f, AERON_ENV_MAX_RADIANCE, "%.3f W/m^2/sr",
+						   ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SetItemTooltip("How bright the fog's color is.");
 	ImGui::EndDisabled();
 	changed |= ImGui::SliderFloat("Sun glow", &fog->sun_glow, 0.0f, AERON_ENV_FOG_MAX_SUN_GLOW, "%.3f",
 								  ImGuiSliderFlags_Logarithmic);
@@ -172,6 +331,9 @@ bool fog_editor(AeronEnvironmentFog* fog, bool has_specular) {
 			clouds->range_m = AERON_ENV_FOG_DEFAULT_CLOUD_RANGE;
 			clouds->size_m = 400.0f;
 			clouds->detail = AERON_ENV_FOG_DEFAULT_DETAIL;
+			clouds->turbulence_mps = AERON_ENV_FOG_DEFAULT_TURBULENCE;
+			clouds->rise_mps = AERON_ENV_FOG_DEFAULT_RISE;
+			fog->layer.clouds_opacity = clouds->opacity;
 		}
 		changed = true;
 	}
@@ -192,7 +354,9 @@ bool fog_editor(AeronEnvironmentFog* fog, bool has_specular) {
 						  "%.1f m/s")) {
 		changed = true;
 	}
+	changed |= cloud_shapes_editor(clouds);
 	ImGui::EndDisabled();
+	changed |= fog_layer_editor(fog);
 	ImGui::EndDisabled();
 	ImGui::TreePop();
 	return changed;
@@ -212,15 +376,7 @@ void slot_editor(AeronEnvironmentLibrary* library, EnvSlot* slot) {
 		changed |= ImGui::SliderFloat("Specular strength", &s->specular_strength, 0.0f, 4.0f, "%.3f");
 		ImGui::SetItemTooltip("1 is the reflection of the sky.");
 	}
-	if (ImGui::ColorEdit3("Ambient fill (linear)", s->ambient_fill,
-						  ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
-		for (int c = 0; c < 3; ++c)
-			s->ambient_fill[c] = s->ambient_fill[c] < 0.0f
-									 ? 0.0f
-									 : (s->ambient_fill[c] > AERON_ENV_MAX_RADIANCE ? AERON_ENV_MAX_RADIANCE
-																					: s->ambient_fill[c]);
-		changed = true;
-	}
+	changed |= ambient_fill_editor(s->ambient_fill);
 	changed |= ImGui::SliderFloat("Yaw", &s->rotation_degrees[0], 0.0f, 360.0f, "%.1f deg");
 	changed |= ImGui::SliderFloat("Pitch", &s->rotation_degrees[1], 0.0f, 360.0f, "%.1f deg");
 	changed |= ImGui::SliderFloat("Roll", &s->rotation_degrees[2], 0.0f, 360.0f, "%.1f deg");
@@ -274,13 +430,18 @@ void draw_window(void* user) {
 	}
 	/* A renderer setting for every environment (AeronScene_SetFogQuality),
 	 * so it isn't part of the fog's settings. */
-	static const char* volume_names[] = { "Low", "Medium", "High", "Very High" };
+	static const char* volume_names[] = { "Low", "Medium", "High" };
 	int volume = AeronScene_FogQuality();
-	if (ImGui::Combo("Fog quality", &volume, volume_names, 4))
+	if (ImGui::Combo("Fog quality", &volume, volume_names, 3))
 		AeronScene_SetFogQuality(volume);
 	ImGui::SetItemTooltip("Medium and up add the clouds, the fog's start, and the light of\n"
-						  "lasers, explosions and engines in the fog. Very High adds the\n"
+						  "lasers, explosions and engines in the fog. High also adds the\n"
 						  "ships' shadows in the sun glow.");
+	bool cloud_sunlight = AeronScene_FogCloudSunlight() != 0;
+	if (ImGui::Checkbox("Sunlit clouds", &cloud_sunlight))
+		AeronScene_SetFogCloudSunlight(cloud_sunlight);
+	ImGui::SetItemTooltip("Lights the fog's clouds with the primary light, and makes them\n"
+						  "shadow each other and the sun glow. This is only for testing.");
 	ImGui::BeginDisabled(library->reload_requested);
 	if (ImGui::Button(library->reload_requested ? "Reload pending" : "Reload"))
 		AeronEnvironmentLibrary_RequestReload(library);

@@ -90,7 +90,8 @@ static bool read_number(const AeronConfigNode* map, const char* what, const char
 	double value = 0.0;
 	if (!node_number(node, &value))
 		return env_error(error, node, "%s: '%s' must be a finite number", what, key);
-	if (value < min || value > max)
+	/* Some limits are floats, and 0.9999 as a double is above 0.9999f. */
+	if ((float)value < (float)min || (float)value > (float)max)
 		return env_error(error, node, "%s: '%s' must be between %g and %g", what, key, min, max);
 	*out = (float)value;
 	return true;
@@ -338,10 +339,87 @@ static bool parse_overlay(const AeronConfigNode* map, const char* what, AeronEnv
 	return true;
 }
 
+/* Reads `above` or `below`, and `up`, into `fog->layer`. Call this after
+ * reading the fog's clouds, which give the layer's default cloud opacity. */
+static bool parse_fog_layer(const AeronConfigNode* fog_map, const char* what, AeronEnvironmentFog* fog,
+							AeronConfigError* error) {
+	static const char* const fields[] = { "altitude", "fade", "visibility", "clouds" };
+	static const char* const cloud_fields[] = { "coverage", "opacity" };
+
+	const AeronConfigNode* above = AeronConfigNode_MapGet(fog_map, "above");
+	const AeronConfigNode* below = AeronConfigNode_MapGet(fog_map, "below");
+	const AeronConfigNode* up = AeronConfigNode_MapGet(fog_map, "up");
+	if (above && below)
+		return env_error(error, below, "%s: can't have both 'above' and 'below'", what);
+	const AeronConfigNode* map = above ? above : below;
+	if (!map) {
+		if (up)
+			return env_error(error, up, "%s: 'up' needs 'above' or 'below'", what);
+		return true;
+	}
+	const char* key = above ? "above" : "below";
+	char layer_what[200];
+	snprintf(layer_what, sizeof layer_what, "%s %s", what, key);
+	if (AeronConfigNode_Type(map) != AERON_CONFIG_MAP)
+		return env_error(error, map, "%s: must be a map", layer_what);
+	AeronEnvironmentFogLayer* layer = &fog->layer;
+	layer->fade_m = AERON_ENV_FOG_DEFAULT_FADE;
+	layer->up[2] = 1.0f;
+	if (fog->clouds.enabled)
+		layer->clouds_opacity = fog->clouds.opacity;
+	if (!check_fields(map, layer_what, fields, sizeof fields / sizeof fields[0], error) ||
+		!read_number(map, layer_what, "fade", false, AERON_ENV_FOG_MIN_FADE, AERON_ENV_FOG_MAX_FADE,
+					 &layer->fade_m, error))
+		return false;
+	const AeronConfigNode* altitude = require_field(map, layer_what, "altitude", error);
+	if (!altitude)
+		return false;
+	if (!node_number(altitude, &layer->altitude_m))
+		return env_error(error, altitude, "%s: 'altitude' must be a finite number", layer_what);
+	if (fabs(layer->altitude_m) > AERON_ENV_FOG_MAX_ALTITUDE)
+		return env_error(error, altitude, "%s: 'altitude' must be between %.0f and %.0f", layer_what,
+						 -AERON_ENV_FOG_MAX_ALTITUDE, AERON_ENV_FOG_MAX_ALTITUDE);
+	const AeronConfigNode* visibility = AeronConfigNode_MapGet(map, "visibility");
+	if (visibility && AeronConfigNode_Type(visibility) == AERON_CONFIG_STRING) {
+		if (strcmp(AeronConfigNode_String(visibility, ""), "none") != 0)
+			return env_error(error, visibility, "%s: 'visibility' must be a number or 'none'", layer_what);
+	} else if (visibility && !read_number(map, layer_what, "visibility", true, AERON_ENV_FOG_MIN_VISIBILITY,
+										  AERON_ENV_FOG_MAX_VISIBILITY, &layer->visibility_m, error)) {
+		return false;
+	}
+	const AeronConfigNode* clouds = AeronConfigNode_MapGet(map, "clouds");
+	if (clouds) {
+		char cloud_what[220];
+		snprintf(cloud_what, sizeof cloud_what, "%s clouds", layer_what);
+		if (AeronConfigNode_Type(clouds) != AERON_CONFIG_MAP)
+			return env_error(error, clouds, "%s: must be a map", cloud_what);
+		if (!fog->clouds.enabled)
+			return env_error(error, clouds, "%s: the fog must have 'clouds' too", cloud_what);
+		if (!check_fields(clouds, cloud_what, cloud_fields, sizeof cloud_fields / sizeof cloud_fields[0],
+						  error) ||
+			!read_number(clouds, cloud_what, "coverage", false, 0.0, 1.0, &layer->clouds_coverage, error) ||
+			!read_number(clouds, cloud_what, "opacity", false, 0.0, AERON_ENV_FOG_MAX_CLOUD_OPACITY,
+						 &layer->clouds_opacity, error))
+			return false;
+	}
+	if (up) {
+		if (!read_vec3(fog_map, what, "up", layer->up, NULL, error))
+			return false;
+		const double length = sqrt((double)layer->up[0] * layer->up[0] + (double)layer->up[1] * layer->up[1] +
+								   (double)layer->up[2] * layer->up[2]);
+		if (!(length > 1e-6) || !isfinite(length))
+			return env_error(error, up, "%s: 'up' can't be [0, 0, 0]", what);
+	}
+	layer->side = above ? AERON_ENV_FOG_LAYER_ABOVE : AERON_ENV_FOG_LAYER_BELOW;
+	return true;
+}
+
 bool AeronEnvironment_ParseFog(const AeronConfigNode* node, const char* owner, bool has_specular,
 							   AeronEnvironmentFog* out, AeronConfigError* error) {
-	static const char* const fields[] = { "visibility", "color", "sun_glow", "clouds", "start", "lights" };
-	static const char* const cloud_fields[] = { "opacity", "coverage", "range", "size", "detail", "drift" };
+	static const char* const fields[] = { "visibility", "color",  "intensity", "sun_glow", "clouds",
+										  "start",      "lights", "above",     "below",    "up" };
+	static const char* const cloud_fields[] = { "opacity", "coverage", "range",      "size",
+												"detail",  "drift",    "turbulence", "rise" };
 
 	if (!out)
 		return env_error(error, node, "no output fog");
@@ -360,8 +438,10 @@ bool AeronEnvironment_ParseFog(const AeronConfigNode* node, const char* owner, b
 	if (AeronConfigNode_Type(node) != AERON_CONFIG_MAP)
 		return env_error(error, node, "%s: must be a map or 'none'", what);
 	out->color_from_sky = true;
+	out->intensity = AERON_ENV_FOG_DEFAULT_INTENSITY;
 	out->start_m = AERON_ENV_FOG_DEFAULT_START;
 	out->lights = AERON_ENV_FOG_DEFAULT_LIGHTS;
+	out->sun_glow = AERON_ENV_FOG_DEFAULT_SUN_GLOW;
 	if (!check_fields(node, what, fields, sizeof fields / sizeof fields[0], error) ||
 		!read_number(node, what, "start", false, 0.0, AERON_ENV_FOG_MAX_START, &out->start_m, error) ||
 		!read_number(node, what, "lights", false, 0.0, AERON_ENV_FOG_MAX_LIGHTS, &out->lights, error) ||
@@ -378,11 +458,18 @@ bool AeronEnvironment_ParseFog(const AeronConfigNode* node, const char* owner, b
 		if (!read_vec3(node, what, "color", out->color_linear, &color_node, error))
 			return false;
 		for (int i = 0; i < 3; ++i)
-			if (out->color_linear[i] < 0.0f || out->color_linear[i] > AERON_ENV_MAX_RADIANCE)
-				return env_error(error, color_node, "%s: 'color' values must be between 0 and %g", what,
-								 (double)AERON_ENV_MAX_RADIANCE);
+			if (out->color_linear[i] < 0.0f || out->color_linear[i] > 1.0f)
+				return env_error(error, color_node,
+								 "%s: 'color' values must be between 0 and 1; use 'intensity' to make the "
+								 "fog brighter",
+								 what);
 		out->color_from_sky = false;
 	}
+	const AeronConfigNode* intensity = AeronConfigNode_MapGet(node, "intensity");
+	if (intensity && out->color_from_sky)
+		return env_error(error, intensity, "%s: 'intensity' needs a 'color' given as [r, g, b]", what);
+	if (!read_number(node, what, "intensity", false, 0.0, AERON_ENV_MAX_RADIANCE, &out->intensity, error))
+		return false;
 	const AeronConfigNode* clouds = AeronConfigNode_MapGet(node, "clouds");
 	if (clouds) {
 		char cloud_what[200];
@@ -415,8 +502,21 @@ bool AeronEnvironment_ParseFog(const AeronConfigNode* node, const char* owner, b
 									 cloud_what, -(double)AERON_ENV_FOG_MAX_DRIFT,
 									 (double)AERON_ENV_FOG_MAX_DRIFT);
 		}
+		c->turbulence_mps = AERON_ENV_FOG_DEFAULT_TURBULENCE;
+		if (!read_number(clouds, cloud_what, "turbulence", false, 0.0, AERON_ENV_FOG_MAX_TURBULENCE,
+						 &c->turbulence_mps, error))
+			return false;
+		c->rise_mps = c->turbulence_mps > 0.0f ? AERON_ENV_FOG_DEFAULT_RISE : 0.0f;
+		if (!read_number(clouds, cloud_what, "rise", false, -AERON_ENV_FOG_MAX_RISE, AERON_ENV_FOG_MAX_RISE,
+						 &c->rise_mps, error))
+			return false;
+		if (c->rise_mps != 0.0f && !(c->turbulence_mps > 0.0f))
+			return env_error(error, AeronConfigNode_MapGet(clouds, "rise"),
+							 "%s: 'rise' can't be used with 'turbulence: 0'", cloud_what);
 		c->enabled = true;
 	}
+	if (!parse_fog_layer(node, what, out, error))
+		return false;
 	if (out->color_from_sky && !has_specular)
 		return env_error(error, color ? color : node,
 						 "%s: the sky's colour needs the environment's 'specular' cube; give 'color' as "
@@ -653,10 +753,12 @@ size_t AeronEnvironment_FormatDefinitionYaml(const AeronEnvironmentDefinition* d
 	if (d->fog.enabled) {
 		yaml_printf(&y, "    fog:\n      visibility: %.9g\n", (double)d->fog.visibility_m);
 		yaml_printf(&y, "      color: ");
-		if (d->fog.color_from_sky)
+		if (d->fog.color_from_sky) {
 			yaml_printf(&y, "sky");
-		else
+		} else {
 			yaml_vec3(&y, d->fog.color_linear);
+			yaml_printf(&y, "\n      intensity: %.9g", (double)d->fog.intensity);
+		}
 		yaml_printf(&y, "\n      sun_glow: %.9g\n", (double)d->fog.sun_glow);
 		if (d->fog.start_m != AERON_ENV_FOG_DEFAULT_START)
 			yaml_printf(&y, "      start: %.9g\n", (double)d->fog.start_m);
@@ -673,6 +775,27 @@ size_t AeronEnvironment_FormatDefinitionYaml(const AeronEnvironmentDefinition* d
 				clouds->drift_mps[2] != 0.0f) {
 				yaml_printf(&y, "        drift: ");
 				yaml_vec3(&y, clouds->drift_mps);
+				yaml_printf(&y, "\n");
+			}
+			yaml_printf(&y, "        turbulence: %.9g\n", (double)clouds->turbulence_mps);
+			if (clouds->turbulence_mps > 0.0f)
+				yaml_printf(&y, "        rise: %.9g\n", (double)clouds->rise_mps);
+		}
+		const AeronEnvironmentFogLayer* layer = &d->fog.layer;
+		if (layer->side != AERON_ENV_FOG_LAYER_NONE) {
+			yaml_printf(&y, "      %s:\n        altitude: %.15g\n        fade: %.9g\n        visibility: ",
+						layer->side == AERON_ENV_FOG_LAYER_ABOVE ? "above" : "below", layer->altitude_m,
+						(double)layer->fade_m);
+			if (layer->visibility_m > 0.0f)
+				yaml_printf(&y, "%.9g\n", (double)layer->visibility_m);
+			else
+				yaml_printf(&y, "none\n");
+			if (clouds->enabled)
+				yaml_printf(&y, "        clouds:\n          coverage: %.9g\n          opacity: %.9g\n",
+							(double)layer->clouds_coverage, (double)layer->clouds_opacity);
+			if (layer->up[0] != 0.0f || layer->up[1] != 0.0f || layer->up[2] != 1.0f) {
+				yaml_printf(&y, "      up: ");
+				yaml_vec3(&y, layer->up);
 				yaml_printf(&y, "\n");
 			}
 		}

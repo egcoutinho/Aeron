@@ -1080,7 +1080,7 @@ static void shadow_prepare_cascade(struct AeronScene3D* scene, const AeronSceneD
 	scene->shadow_stats.caster_count[cascade] = scene->shadow_caster_count[cascade];
 }
 
-/* The fog's shadow map (AeronScene_SetFogQuality 3). The cascades can't
+/* The fog's shadow map (AeronScene_SetFogQuality 2). The cascades can't
  * serve the fog: they cover only where the ships in their depth range are,
  * and a shaft runs through empty space, away from the light. So the fog has
  * a map of its own, over the volume's frustum. Across the light, it is
@@ -1091,7 +1091,7 @@ static void shadow_prepare_cascade(struct AeronScene3D* scene, const AeronSceneD
 /* A caster is left out when it is narrower than this many fog cells at its
  * distance from the camera: its shaft would be narrower than a cell. */
 #define FOG_SHADOW_MIN_CELLS 2.0f
-/* The volume's columns across the view at quality 3 (fog.c
+/* The volume's columns across the view at quality 2 (fog.c
  * fog_volume_dims). */
 #define FOG_SHADOW_COLUMNS 160.0f
 
@@ -1128,7 +1128,8 @@ static void shadow_prepare_fog(struct AeronScene3D* scene, const AeronSceneDirec
 	shadow_bounds_reset(&caster_bounds);
 	uint16_t count = 0;
 	for (int candidate = 0; candidate < combined_count; candidate++) {
-		if (!caster_valid[candidate]) {
+		if (!caster_valid[candidate] || (shadow_caster(scene, object_indices[candidate])->shadow_flags &
+										 AERON_SCENE_INSTANCE_NO_FOG_SHADOW) != 0) {
 			continue;
 		}
 		const AeronSceneInstanceBox* bound = &object_bounds[candidate];

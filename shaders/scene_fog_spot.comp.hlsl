@@ -6,7 +6,7 @@
  * takes the light of its whole width, so the base of a spot light's cone,
  * much sharper than a column, no longer snaps from column to column.
  *
- * At quality 3, alpha holds the share of the cell that the sun lights
+ * At quality 2, alpha holds the share of the cell that the sun lights
  * (scene_fog_light.comp). It has its own weight, and its clamp also takes
  * the cells in front and behind: where a shaft's edge crosses the depth
  * slices, the 3 x 3 cells of one slice change together, so their range
@@ -62,7 +62,9 @@ void main(uint3 id : SV_DispatchThreadID)
     low.a  = min(low.a, min(depth_neighbours.x, depth_neighbours.y));
     high.a = max(high.a, max(depth_neighbours.x, depth_neighbours.y));
     float4 value = current;
-    [branch] if (history_shift.w > 0.0f) {
+    /* When the whole range is a single value, the average is that value too, so
+     * there is nothing to read. That is most cells. */
+    [branch] if (history_shift.w > 0.0f && any(low != high)) {
         float2 uv     = ((float2)id.xy + 0.5f) / (float2)size.xy;
         float3 ray    = scene_fog_volume_ray(fog, uv);
         float  centre = scene_fog_boundary_depth(fog, (float)id.z + 0.5f);

@@ -1,0 +1,100 @@
+# fog-layer.yaml uses these environments. The world of scene_capture has the
+# camera's axes (+X right, +Y down, +Z forward) and the camera is at its
+# origin. So `up` is [0, -1, 0] for a level camera, and altitudes are heights
+# above the camera.
+environments:
+  # The fog ends 100 m below the camera.
+  test.deck:
+    intensity: 0
+    ambient_fill: [3, 3, 3]
+    directional_lights: []
+    fog:
+      visibility: 1500
+      color: [0.6, 0.65, 0.7]
+      intensity: 1
+      above:
+        altitude: -300
+        fade: 200
+      up: [0, -1, 0]
+  # The camera is halfway through the change.
+  test.deck_edge:
+    intensity: 0
+    ambient_fill: [3, 3, 3]
+    directional_lights: []
+    fog:
+      visibility: 1500
+      color: [0.6, 0.65, 0.7]
+      intensity: 1
+      above:
+        altitude: -100
+        fade: 200
+      up: [0, -1, 0]
+  # The camera is in a thin haze, above the thick fog.
+  test.deck_haze:
+    intensity: 0
+    ambient_fill: [3, 3, 3]
+    directional_lights: []
+    fog:
+      visibility: 1500
+      color: [0.6, 0.65, 0.7]
+      intensity: 1
+      above:
+        altitude: -300
+        fade: 200
+        visibility: 16000
+      up: [0, -1, 0]
+  # The camera is 20 km above the fog and looks down by 30 degrees.
+  test.deck_far:
+    intensity: 0
+    ambient_fill: [3, 3, 3]
+    directional_lights: []
+    fog:
+      visibility: 1500
+      color: [0.6, 0.65, 0.7]
+      intensity: 1
+      above:
+        altitude: -20200
+        fade: 200
+      up: [0, -0.8660254, -0.5]
+  # The camera rolls by 12 degrees, which shows steps along the horizon best.
+  test.deck_roll:
+    intensity: 0
+    ambient_fill: [3, 3, 3]
+    directional_lights: []
+    fog:
+      visibility: 1500
+      color: [0.6, 0.65, 0.7]
+      intensity: 1
+      above:
+        altitude: -300
+        fade: 200
+      up: [0.2079117, -0.9781476, 0]
+  # The clouds get smaller toward the top of a thin fog, 200 m below the
+  # camera, and a few remain above it. Clouds need fog_quality 1 or more. Set
+  # frames to 40, because they take about 30 frames to settle.
+  test.deck_clouds:
+    intensity: 0
+    ambient_fill: [3, 3, 3]
+    directional_lights: []
+    fog:
+      visibility: 20000
+      color: [0.6, 0.65, 0.7]
+      intensity: 1
+      clouds:
+        size: 400
+        coverage: 0.4
+      above:
+        altitude: -1000
+        fade: 800
+        clouds:
+          coverage: 0.02
+      up: [0, -1, 0]
+  # This fog is the same everywhere, to compare with test.deck.
+  test.plain:
+    intensity: 0
+    ambient_fill: [3, 3, 3]
+    directional_lights: []
+    fog:
+      visibility: 1500
+      color: [0.6, 0.65, 0.7]
+      intensity: 1

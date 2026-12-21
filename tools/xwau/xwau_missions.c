@@ -1,5 +1,6 @@
 #include "xwau_missions.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -20,10 +21,19 @@
 #define TIE_HEADER_SIZE 0x23F0
 #define TIE_FLIGHT_GROUP_SIZE 0xE3E
 #define TIE_FLIGHT_GROUP_NAME 20
+#define TIE_FLIGHT_GROUP_CARGO 0x28 /* 20 characters */
 #define TIE_FLIGHT_GROUP_CRAFT 0x6B
 #define TIE_FLIGHT_GROUP_CRAFT_COUNT 0x6C
 #define TIE_FLIGHT_GROUP_RANK 0x72
 #define TIE_FLIGHT_GROUP_MARKINGS 0x73
+#define TIE_FLIGHT_GROUP_REGION 0xDAA
+#define TIE_FLIGHT_GROUP_BACKDROP 0xE12 /* 32 bits */
+/* The craft type of a backdrop, and the backdrop ids of the suns. */
+#define TIE_CRAFT_BACKDROP 183
+#define TIE_BACKDROP_SUN_FIRST 84
+#define TIE_BACKDROP_SUN_LAST 93
+/* XWAU's share of a light that isn't a sun (PrimarySurface.cpp RenderClouds). */
+#define TIE_BACKDROP_LIGHT 0.25f
 /* The header's mission type byte. */
 #define TIE_MISSION_TYPE 0x23AC
 
@@ -488,7 +498,7 @@ XwauTieFlightGroup* XwauTie_FlightGroups(const char* path, size_t* count) {
 		groups = (int16_t)(header[2] | (header[3] << 8));
 	XwauTieFlightGroup* out = (XwauTieFlightGroup*)calloc(groups > 0 ? (size_t)groups : 1, sizeof *out);
 	for (int16_t i = 0; out && i < groups; ++i) {
-		uint8_t record[TIE_FLIGHT_GROUP_MARKINGS + 1];
+		uint8_t record[TIE_FLIGHT_GROUP_BACKDROP + 4];
 		if (fseek(f, TIE_HEADER_SIZE + (long)i * TIE_FLIGHT_GROUP_SIZE, SEEK_SET) != 0 ||
 			fread(record, 1, sizeof record, f) != sizeof record) {
 			Report(path, "the file ends before flight group %d of %d, so the importer reads %d flight groups",
@@ -502,9 +512,36 @@ XwauTieFlightGroup* XwauTie_FlightGroups(const char* path, size_t* count) {
 		g->craft_count = record[TIE_FLIGHT_GROUP_CRAFT_COUNT];
 		g->markings = record[TIE_FLIGHT_GROUP_MARKINGS];
 		g->rank = record[TIE_FLIGHT_GROUP_RANK];
+		memcpy(g->cargo, record + TIE_FLIGHT_GROUP_CARGO, sizeof g->cargo - 1);
+		g->cargo[sizeof g->cargo - 1] = 0;
+		g->region = record[TIE_FLIGHT_GROUP_REGION];
+		const uint8_t* backdrop = record + TIE_FLIGHT_GROUP_BACKDROP;
+		g->backdrop = (int32_t)((uint32_t)backdrop[0] | (uint32_t)backdrop[1] << 8 |
+								(uint32_t)backdrop[2] << 16 | (uint32_t)backdrop[3] << 24);
 	}
 	fclose(f);
 	return out;
+}
+
+void XwauTie_RegionLight(const XwauTieFlightGroup* groups, size_t count, int region, float out[3]) {
+	float sum[3] = { 0.0f, 0.0f, 0.0f };
+	for (size_t i = 0; i < count; ++i) {
+		const XwauTieFlightGroup* g = &groups[i];
+		float intensity = 0.0f, color[3] = { 0.0f, 0.0f, 0.0f };
+		if (g->craft != TIE_CRAFT_BACKDROP || g->backdrop == 0 || g->region != region ||
+			sscanf(g->cargo, "%f", &intensity) != 1 || !(intensity > 0.0f))
+			continue;
+		sscanf(g->name, "%f %f %f", &color[0], &color[1], &color[2]);
+		const bool sun = g->backdrop >= TIE_BACKDROP_SUN_FIRST && g->backdrop <= TIE_BACKDROP_SUN_LAST;
+		/* XWAU doesn't make a light brighter than its colour. */
+		const float share = fminf(intensity, 1.0f) * (sun ? 1.0f : TIE_BACKDROP_LIGHT);
+		for (int c = 0; c < 3; ++c)
+			if (isfinite(color[c]) && color[c] > 0.0f)
+				sum[c] += color[c] * share;
+	}
+	const float brightest = fmaxf(sum[0], fmaxf(sum[1], sum[2]));
+	for (int c = 0; c < 3; ++c)
+		out[c] = brightest > 0.0f ? sum[c] : 1.0f;
 }
 
 void XwauTie_ReportRanks(const char* game, const char* dir_name) {

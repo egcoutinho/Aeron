@@ -878,7 +878,8 @@ static void set_fog(AeronScene3D* scene, const CaptureConfig* config,
 		.sun_glow = fog->sun_glow,
 		.extent = AERON_ENV_FOG_EXTENT_M * AERON_OPT_UNITS_PER_METER,
 	};
-	memcpy(desc.color, fog->color_linear, sizeof desc.color);
+	for (int c = 0; c < 3; ++c)
+		desc.color[c] = fog->color_linear[c] * fog->intensity;
 	desc.start = fog->start_m * AERON_OPT_UNITS_PER_METER;
 	desc.lights = fog->lights;
 	desc.lights_start = AERON_ENV_FOG_LIGHTS_START_M * AERON_OPT_UNITS_PER_METER;
@@ -888,8 +889,24 @@ static void set_fog(AeronScene3D* scene, const CaptureConfig* config,
 		desc.clouds_coverage = fog->clouds.coverage;
 		desc.clouds_range = fog->clouds.range_m * AERON_OPT_UNITS_PER_METER;
 		desc.clouds_detail = fog->clouds.detail;
+		desc.clouds_turbulence = fog->clouds.turbulence_mps * AERON_OPT_UNITS_PER_METER;
+		desc.clouds_rise = fog->clouds.rise_mps * AERON_OPT_UNITS_PER_METER;
 		for (int axis = 0; axis < 3; ++axis)
 			desc.drift[axis] = fog->clouds.drift_mps[axis] * AERON_OPT_UNITS_PER_METER;
+	}
+	/* The scene's origin is also the world's here, so `world_origin` stays
+	 * zero and an altitude is a height above it. */
+	const AeronEnvironmentFogLayer* layer = &fog->layer;
+	if (layer->side != AERON_ENV_FOG_LAYER_NONE) {
+		const double fade = layer->side == AERON_ENV_FOG_LAYER_ABOVE ? layer->fade_m : -layer->fade_m;
+		memcpy(desc.layer_up, layer->up, sizeof desc.layer_up);
+		desc.layer_altitude[0] = layer->altitude_m * AERON_OPT_UNITS_PER_METER;
+		desc.layer_altitude[1] = (layer->altitude_m + fade) * AERON_OPT_UNITS_PER_METER;
+		desc.layer_visibility = layer->visibility_m * AERON_OPT_UNITS_PER_METER;
+		if (fog->clouds.enabled) {
+			desc.layer_clouds_coverage = layer->clouds_coverage;
+			desc.layer_clouds_opacity = layer->clouds_opacity;
+		}
 	}
 	desc.time = time;
 	memcpy(desc.sun_direction, config->game.sun_direction, sizeof desc.sun_direction);

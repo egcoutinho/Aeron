@@ -88,11 +88,22 @@ typedef struct XwauTieFlightGroup {
 	int craft_count; /* the number of craft in each wave */
 	int markings;
 	int rank; /* the AI rank (groupAI), from 0 to 5 in the game */
+	char cargo[21];
+	int region;   /* the region of its first start point, from 0 */
+	int backdrop; /* the backdrop's id, or 0 */
 } XwauTieFlightGroup;
 
 /* Reads the flight groups of the .TIE file `path`. Returns NULL when it
  * cannot be read. */
 XwauTieFlightGroup* XwauTie_FlightGroups(const char* path, size_t* count);
+
+/* Returns the light in region `region`. It's the sum of the region's lights, as
+ * XWAU's clouds get it: each light is its colour multiplied by its intensity,
+ * which counts as 1 at most, and a light that isn't a sun counts for a quarter.
+ * As in the game, a backdrop is a light when its cargo is an intensity above 0,
+ * and its name is the light's colour ("1.0 0.41 0.23"). Without lights, the
+ * result is white: 1, 1, 1. */
+void XwauTie_RegionLight(const XwauTieFlightGroup* groups, size_t count, int region, float out[3]);
 
 /* Reports each mission of folder `dir` (Missions, Melee or Combat) that has
  * flight groups with an AI rank above 5. The game only has ranks 0 to 5, and

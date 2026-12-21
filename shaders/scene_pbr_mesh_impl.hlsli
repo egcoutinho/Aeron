@@ -145,10 +145,10 @@
 #define AERON_DIRECTIONAL_SHADOW_UNIFORM_REGISTER b0
 #define AERON_PBR_LIGHT_UNIFORM_REGISTER b1
 /* Samplers first, then the storage textures (the fog volume, the effects'
- * three opacity targets, which the blended variants fade by, and the BRDF
- * table), then the storage buffers. The probe variants' occlusion grid and floor reflection
- * follow the material (and `_anim` effect) textures and move the rest up
- * two. */
+ * three opacity targets, which the blended variants fade by, the BRDF table and
+ * the picture of the fog in front of ships), then the storage buffers. The probe
+ * variants' occlusion grid and floor reflection follow the material (and `_anim`
+ * effect) textures and move the rest up two. */
 #if AERON_PBR_ANIM && AERON_PBR_PROBES
 #define AERON_PBR_OCCLUSION_TEXTURE_REGISTER t14
 #define AERON_PBR_OCCLUSION_SAMPLER_REGISTER s14
@@ -159,28 +159,30 @@
 #define AERON_OPACITY_SPRITES_REGISTER t18
 #define AERON_OPACITY_PARTICLES_REGISTER t19
 #define AERON_PBR_BRDF_LUT_REGISTER t20
-#define AERON_PBR_MATERIAL_REGISTER t21
-#define AERON_PBR_VARIANT_REGISTER t22
-#define AERON_PBR_POINT_LIGHT_REGISTER t23
-#define AERON_CLUSTER_DATA_REGISTER t24
-#define AERON_PBR_PROBE_SET_REGISTER t25
-#define AERON_PBR_SCREEN_RECT_REGISTER t26
-#define AERON_PBR_SCREEN_FRAME_REGISTER t27
-#define AERON_PBR_ANIM_RECORD_REGISTER t28
+#define AERON_FOG_SHIPS_REGISTER t21
+#define AERON_PBR_MATERIAL_REGISTER t22
+#define AERON_PBR_VARIANT_REGISTER t23
+#define AERON_PBR_POINT_LIGHT_REGISTER t24
+#define AERON_CLUSTER_DATA_REGISTER t25
+#define AERON_PBR_PROBE_SET_REGISTER t26
+#define AERON_PBR_SCREEN_RECT_REGISTER t27
+#define AERON_PBR_SCREEN_FRAME_REGISTER t28
+#define AERON_PBR_ANIM_RECORD_REGISTER t29
 #elif AERON_PBR_ANIM
 #define AERON_FOG_VOLUME_REGISTER t14
 #define AERON_OPACITY_VOLUMES_REGISTER t15
 #define AERON_OPACITY_SPRITES_REGISTER t16
 #define AERON_OPACITY_PARTICLES_REGISTER t17
 #define AERON_PBR_BRDF_LUT_REGISTER t18
-#define AERON_PBR_MATERIAL_REGISTER t19
-#define AERON_PBR_VARIANT_REGISTER t20
-#define AERON_PBR_POINT_LIGHT_REGISTER t21
-#define AERON_CLUSTER_DATA_REGISTER t22
-#define AERON_PBR_PROBE_SET_REGISTER t23
-#define AERON_PBR_SCREEN_RECT_REGISTER t24
-#define AERON_PBR_SCREEN_FRAME_REGISTER t25
-#define AERON_PBR_ANIM_RECORD_REGISTER t26
+#define AERON_FOG_SHIPS_REGISTER t19
+#define AERON_PBR_MATERIAL_REGISTER t20
+#define AERON_PBR_VARIANT_REGISTER t21
+#define AERON_PBR_POINT_LIGHT_REGISTER t22
+#define AERON_CLUSTER_DATA_REGISTER t23
+#define AERON_PBR_PROBE_SET_REGISTER t24
+#define AERON_PBR_SCREEN_RECT_REGISTER t25
+#define AERON_PBR_SCREEN_FRAME_REGISTER t26
+#define AERON_PBR_ANIM_RECORD_REGISTER t27
 #elif AERON_PBR_PROBES
 #define AERON_PBR_OCCLUSION_TEXTURE_REGISTER t12
 #define AERON_PBR_OCCLUSION_SAMPLER_REGISTER s12
@@ -191,13 +193,14 @@
 #define AERON_OPACITY_SPRITES_REGISTER t16
 #define AERON_OPACITY_PARTICLES_REGISTER t17
 #define AERON_PBR_BRDF_LUT_REGISTER t18
-#define AERON_PBR_MATERIAL_REGISTER t19
-#define AERON_PBR_VARIANT_REGISTER t20
-#define AERON_PBR_POINT_LIGHT_REGISTER t21
-#define AERON_CLUSTER_DATA_REGISTER t22
-#define AERON_PBR_PROBE_SET_REGISTER t23
-#define AERON_PBR_SCREEN_RECT_REGISTER t24
-#define AERON_PBR_SCREEN_FRAME_REGISTER t25
+#define AERON_FOG_SHIPS_REGISTER t19
+#define AERON_PBR_MATERIAL_REGISTER t20
+#define AERON_PBR_VARIANT_REGISTER t21
+#define AERON_PBR_POINT_LIGHT_REGISTER t22
+#define AERON_CLUSTER_DATA_REGISTER t23
+#define AERON_PBR_PROBE_SET_REGISTER t24
+#define AERON_PBR_SCREEN_RECT_REGISTER t25
+#define AERON_PBR_SCREEN_FRAME_REGISTER t26
 #elif AERON_PBR_DEBUG_VIEWS
 /* The emissive light's lightmap at t12, as the raw shadow depth keeps t6. */
 #define AERON_FOG_VOLUME_REGISTER t13
@@ -205,6 +208,21 @@
 #define AERON_OPACITY_SPRITES_REGISTER t15
 #define AERON_OPACITY_PARTICLES_REGISTER t16
 #define AERON_PBR_BRDF_LUT_REGISTER t17
+#define AERON_FOG_SHIPS_REGISTER t18
+#define AERON_PBR_MATERIAL_REGISTER t19
+#define AERON_PBR_VARIANT_REGISTER t20
+#define AERON_PBR_POINT_LIGHT_REGISTER t21
+#define AERON_CLUSTER_DATA_REGISTER t22
+#define AERON_PBR_PROBE_SET_REGISTER t23
+#define AERON_PBR_SCREEN_RECT_REGISTER t24
+#define AERON_PBR_SCREEN_FRAME_REGISTER t25
+#else
+#define AERON_FOG_VOLUME_REGISTER t12
+#define AERON_OPACITY_VOLUMES_REGISTER t13
+#define AERON_OPACITY_SPRITES_REGISTER t14
+#define AERON_OPACITY_PARTICLES_REGISTER t15
+#define AERON_PBR_BRDF_LUT_REGISTER t16
+#define AERON_FOG_SHIPS_REGISTER t17
 #define AERON_PBR_MATERIAL_REGISTER t18
 #define AERON_PBR_VARIANT_REGISTER t19
 #define AERON_PBR_POINT_LIGHT_REGISTER t20
@@ -212,19 +230,6 @@
 #define AERON_PBR_PROBE_SET_REGISTER t22
 #define AERON_PBR_SCREEN_RECT_REGISTER t23
 #define AERON_PBR_SCREEN_FRAME_REGISTER t24
-#else
-#define AERON_FOG_VOLUME_REGISTER t12
-#define AERON_OPACITY_VOLUMES_REGISTER t13
-#define AERON_OPACITY_SPRITES_REGISTER t14
-#define AERON_OPACITY_PARTICLES_REGISTER t15
-#define AERON_PBR_BRDF_LUT_REGISTER t16
-#define AERON_PBR_MATERIAL_REGISTER t17
-#define AERON_PBR_VARIANT_REGISTER t18
-#define AERON_PBR_POINT_LIGHT_REGISTER t19
-#define AERON_CLUSTER_DATA_REGISTER t20
-#define AERON_PBR_PROBE_SET_REGISTER t21
-#define AERON_PBR_SCREEN_RECT_REGISTER t22
-#define AERON_PBR_SCREEN_FRAME_REGISTER t23
 #endif
 /* Only the debug variants filter the key light's shadow with PCSS, which
  * reads the raw shadow depth at t6. The others have the emissive light's
@@ -800,6 +805,8 @@ Texture2D<float4> g_opacity_particles : register(AERON_OPACITY_PARTICLES_REGISTE
  * error of one unfiltered read is about that of the 64 x 64 table read with
  * bilinear filtering (docs/static_lightmap_mips_plan.md, section 2.3). */
 Texture2D<uint> g_brdf_lut : register(AERON_PBR_BRDF_LUT_REGISTER, space2);
+/* The fog in front of ships (scene_fog.hlsli scene_fog_ships_read). */
+Texture3D<float4> g_fog_ships : register(AERON_FOG_SHIPS_REGISTER, space2);
 
 /* The BRDF table's (A, B) at (N.V, perceptual roughness). */
 float2 brdf_table(float ndotv, float roughness)
@@ -818,9 +825,9 @@ float3 pbr_fog(float3 color, float3 world_pos)
         return color;
     float3 to_surface = world_pos - fs_cluster_camera_position;
     float  distance   = length(to_surface);
-    float  past       = scene_fog_distance_past_volume(fs_fog, to_surface, distance);
+    float2 depths     = scene_fog_depths(fs_fog, to_surface, distance);
     float3 fog_color  = float3(0.0f, 0.0f, 0.0f);
-    [branch] if (past > 0.0f) {
+    [branch] if (depths.y > 0.0f) {
         float3 direction = to_surface / max(distance, 1.0e-6f);
         float3 sky       = float3(0.0f, 0.0f, 0.0f);
 #if AERON_PBR_ENVIRONMENT
@@ -832,7 +839,13 @@ float3 pbr_fog(float3 color, float3 world_pos)
 #endif
         fog_color = scene_fog_color(fs_fog, direction, sky);
     }
-    return scene_fog_apply_point(g_fog_volume, fs_fog, color, to_surface, past, fog_color);
+    float4 cells;
+    [branch] if (scene_fog_ships_read(g_fog_ships, fs_fog, to_surface, cells)) {
+        if (depths.y > 0.0f)
+            color = scene_fog_apply(color, exp(-depths.y), fog_color);
+        return scene_fog_apply_cells(fs_fog, color, cells, depths.x);
+    }
+    return scene_fog_apply_point(g_fog_volume, fs_fog, color, to_surface, depths, fog_color);
 }
 
 struct FSOut

@@ -1,6 +1,7 @@
 /*
  * Tests the hook file rules that the XWAU readers reproduce (xwau_config.h),
  * the skin selection (xwau_skins.h), the skybox conversion (xwau_skyboxes.h),
+ * the cloud conversion (xwau_clouds.h),
  * the model settings (xwau_craft.h), the text overrides (xwau_text.h), the
  * object type and craft type files (xwau_objects.h), the files copied into
  * the mod folder's game/ folder (xwau_game_files.h), the mission files
@@ -23,6 +24,7 @@
 #include "opt.h"
 #include "png_write.h"
 #include "util.h"
+#include "xwau_clouds.h"
 #include "xwau_config.h"
 #include "xwau_craft.h"
 #include "xwau_cube_faces.h"
@@ -788,6 +790,153 @@ static void test_skyboxes(const char* scratch) {
 		  "skyboxes: the folder list names the sky and overlay folders that load");
 	free(text);
 	free(list);
+}
+
+/* ---- Clouds -------------------------------------------------------------------- */
+
+static bool is_close(double value, double expected) {
+	return fabs(value - expected) <= 0.0006 * fmax(1.0, fabs(expected));
+}
+
+static bool is_close3(const float v[3], double x, double y, double z) {
+	return is_close(v[0], x) && is_close(v[1], y) && is_close(v[2], z);
+}
+
+/* Reads region `region` of the [Clouds] section `text`, in a white light of
+ * intensity 1. */
+static AeronEnvironmentFog read_fog(const char* scratch, const char* text, int region) {
+	const float light[3] = { 1.0f, 1.0f, 1.0f };
+	char path[1100];
+	snprintf(path, sizeof path, "%s/clouds.ini", scratch);
+	write_file(path, text);
+	XwauLines lines = { 0 };
+	AeronEnvironmentFog fog;
+	XwauLines_Read(path, "Clouds", XWAU_RULES_CPP, &lines);
+	XwauClouds_Read(&lines, region, light, &fog);
+	XwauLines_Free(&lines);
+	return fog;
+}
+
+static void test_clouds(const char* scratch) {
+	/* XWAU's defaults: Coverage 0.35 and Softness 0.15. */
+	static const char kAll[] = "[Clouds]\nAllRegionsEnabled = 1\nAllRegionsColor = 1\nAllRegionsSize = 500\n"
+							   "AllRegionsFadeStart = 300\nAllRegionsFadeEnd = 100\n"
+							   "AllRegionsUpperMinOpacity = 0.04\nAllRegionsUpperCoverage = 0.35\n"
+							   "Region1Size = 1000\nRegion1Color = 0.5, 0.5\nRegion1FadeAxis = 0, 0, 0\n"
+							   "Region2Enabled = 0\nRegion3Coverage = 0\nRegion3UpperCoverage = 0\n"
+							   "Region3FadeAxis = 1, 0, 2\n";
+	AeronEnvironmentFog fog = read_fog(scratch, kAll, 0);
+	check(fog.enabled && fog.clouds.size_m == 500.0f && is_close(fog.clouds.coverage, 0.275) &&
+			  is_close3(fog.color_linear, 1, 1, 1) && is_close(fog.intensity, 20) && fog.lights == 1.0f,
+		  "clouds: a region takes the AllRegions values, then XWAU's defaults");
+	check(fog.layer.side == AERON_ENV_FOG_LAYER_BELOW && fog.layer.altitude_m == 300.0 &&
+			  fog.layer.fade_m == 200.0f && is_close(fog.layer.visibility_m, 7338.5) &&
+			  fog.layer.clouds_coverage == fog.clouds.coverage &&
+			  fog.layer.clouds_opacity == fog.clouds.opacity,
+		  "clouds: a FadeEnd below FadeStart changes the fog below, with the same formulas");
+	fog = read_fog(scratch, kAll, 1);
+	check(fog.clouds.size_m == 1000.0f && is_close3(fog.color_linear, 1, 1, 1) &&
+			  is_close3(fog.layer.up, 0, 0, 1),
+		  "clouds: a region's own value wins, two numbers aren't a colour, and an axis of 0 is up");
+	check(!read_fog(scratch, kAll, 2).enabled, "clouds: a region turns off AllRegionsEnabled");
+	fog = read_fog(scratch, kAll, 3);
+	check(fog.enabled && !fog.clouds.enabled && is_close3(fog.layer.up, 1, 0, 2),
+		  "clouds: a fog without clouds, and a tilted axis");
+	fog = read_fog(scratch,
+				   "[Clouds]\nRegion0Enabled = 1\nRegion0Color = 0\nRegion0Size = 1\n"
+				   "Region0Range = 1e9\nRegion0Opacity = 1\nRegion0MinOpacity = 1\n"
+				   "Region0DynamicLightStrength = 1e6\nRegion0Drift = -5000\n",
+				   0);
+	check(is_close3(fog.color_linear, 0, 0, 0) && fog.intensity == 0.0f && fog.clouds.size_m == 10.0f &&
+			  fog.clouds.range_m == 1000000.0f && is_close(fog.clouds.opacity, 0.602) &&
+			  fog.visibility_m >= 1.0f && fog.lights == 100.0f &&
+			  is_close3(fog.clouds.drift_mps, -1000, -1000, -1000),
+		  "clouds: values outside the game's limits are clamped");
+}
+
+/* A backdrop of a test .TIE that is a light: its name is its colour, and its
+ * cargo is its intensity. */
+typedef struct TieLight {
+	int region, backdrop;
+	const char *name, *cargo;
+} TieLight;
+
+static void write_tie_lights(const char* path, const TieLight* lights, size_t count) {
+	enum {
+		kHeader = 0x23F0,
+		kFlightGroup = 0xE3E,
+		kCargo = 0x28,
+		kCraft = 0x6B,
+		kRegion = 0xDAA,
+		kBackdrop = 0xE12
+	};
+
+	const size_t size = kHeader + count * kFlightGroup;
+	unsigned char* data = (unsigned char*)calloc(1, size);
+	if (!data)
+		return;
+	data[2] = (unsigned char)count;
+	for (size_t i = 0; i < count; ++i) {
+		unsigned char* group = data + kHeader + i * kFlightGroup;
+		memcpy(group, lights[i].name, strlen(lights[i].name));
+		memcpy(group + kCargo, lights[i].cargo, strlen(lights[i].cargo));
+		group[kCraft] = 183;
+		group[kRegion] = (unsigned char)lights[i].region;
+		group[kBackdrop] = (unsigned char)lights[i].backdrop;
+	}
+	WriteWholeFile(path, data, size);
+	free(data);
+}
+
+/* The whole conversion of [Clouds], from the mission's files to the manifest. */
+static void test_cloud_regions(const char* scratch) {
+	char game[1024], path[1300], manifest[1200], folders[1200];
+	snprintf(game, sizeof game, "%s/cloud_game", scratch);
+	make_cube_folder(game, "Alpha", 6);
+	snprintf(path, sizeof path, "%s/Missions", game);
+	MakeDirs(path);
+	static const char* const kMissions[][2] = {
+		{ "c1", "[SkyBoxes]\nRegion1 = Effects\\CubeMaps\\Alpha\nRegion2 = Effects\\CubeMaps\\Alpha\n"
+				"EnabledBackdrops = all\n[Clouds]\nRegion0Enabled = 1\nRegion1Enabled = 1\n"
+				"Region1FadeStart = 50\nRegion1FadeEnd = 250\n" },
+		{ "c2", "[Clouds]\nAllRegionsEnabled = 1\n" },
+	};
+	for (size_t m = 0; m < sizeof kMissions / sizeof kMissions[0]; ++m) {
+		snprintf(path, sizeof path, "%s/Missions/%s.ini", game, kMissions[m][0]);
+		write_file(path, kMissions[m][1]);
+		snprintf(path, sizeof path, "%s/Missions/%s.tie", game, kMissions[m][0]);
+		write_file(path, "");
+	}
+	/* Region 1 has a sun and a planet. The planet's light counts for a quarter,
+	 * and its intensity counts as 1. */
+	static const TieLight kLights[] = { { 1, 92, "1.0 0.5 0.0", "0.7" },
+										{ 1, 2, "1.0 0.5 0.0", "4.0" },
+										{ 2, 91, "0.0 0.0 1.0", "1.0" } };
+	snprintf(path, sizeof path, "%s/Missions/c1.tie", game);
+	write_tie_lights(path, kLights, sizeof kLights / sizeof kLights[0]);
+	snprintf(manifest, sizeof manifest, "%s/clouds.yaml", scratch);
+	snprintf(folders, sizeof folders, "%s/cloud_folders.txt", scratch);
+	check(XwauSkyboxes_Write(game, NULL, manifest, folders), "clouds: the manifest is written");
+	size_t size = 0;
+	char* text = ReadWholeFile(manifest, &size);
+	const char* region1 = text ? strstr(text, "        \"1\":\n          environment: xwau.alpha\n") : NULL;
+	const char* region2 = region1 ? strstr(region1, "        \"2\":\n") : NULL;
+	check(region2 && in_entry(region1, region2, "          fog:\n") &&
+			  in_entry(region1, region2, "          show_backdrops: all\n") && !strstr(region2, "fog:"),
+		  "clouds: only the region with clouds and a skybox has a fog");
+	/* 20 * (0.7 + 0.25) */
+	check(region2 &&
+			  in_entry(region1, region2, "            color: [1, 0.5, 0]\n            intensity: 19\n"),
+		  "clouds: the fog has the colour and the strength of its own region's lights");
+	check(region2 &&
+			  in_entry(region1, region2,
+					   "            above:\n              altitude: 50\n              fade: 200\n"
+					   "              visibility: none\n") &&
+			  in_entry(region1, region2, "            up: [0, 0, 1]\n"),
+		  "clouds: the fog is written with its layer");
+	check(text && strstr(text, "        \"0\": none\n") && !strstr(text, "missions/c2.tie"),
+		  "clouds: a region or a mission without a skybox has no fog");
+	free(text);
 }
 
 /* ---- Craft settings ----------------------------------------------------------- */
@@ -4191,6 +4340,8 @@ int main(void) {
 	test_skins(scratch);
 	test_skybox_rotation();
 	test_skyboxes(scratch);
+	test_clouds(scratch);
+	test_cloud_regions(scratch);
 	test_cube_faces(scratch);
 	test_craft(scratch);
 	test_model(scratch);

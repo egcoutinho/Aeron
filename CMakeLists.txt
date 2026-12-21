@@ -492,9 +492,20 @@ set(AERON_SHADER_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_sky_cube.frag.hlsl
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_sky_overlay.frag.hlsl
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_sky.frag.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_sky_layer.frag.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_sky_picture.frag.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_sky_layer_picture.frag.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_noise.comp.hlsl
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_light.comp.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_light_sun.comp.hlsl
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_integrate.comp.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_integrate_sun.comp.hlsl
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_upsample.comp.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_picture.comp.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_picture_sun.comp.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_ship_depths.comp.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_ships.comp.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_ships_sun.comp.hlsl
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_fog_spot.comp.hlsl
     # Volume effects: explosions (src/scene/volume_effect.c).
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_volume_density.comp.hlsl
@@ -1586,10 +1597,11 @@ if(AERON_BUILD_TOOLS)
     endif()
 
     # The XWAU imports that are not models: the mission files, the
-    # skyboxes, the craft settings, the text overrides, the awards and the
+    # skyboxes, the clouds, the craft settings, the text overrides, the awards and the
     # hangars. The mod importer and its test link this library.
     add_library(xwau_import_lib STATIC
         tools/xwau/xwau_awards.c
+        tools/xwau/xwau_clouds.c
         tools/xwau/xwau_craft.c
         tools/xwau/xwau_cube_faces.c
         tools/xwau/xwau_flight_settings.c

@@ -414,7 +414,22 @@ typedef struct AeronSceneFogGPU {
 	float effects_opacity[4];
 	float effects_opacity_camera[4];
 	float effects_opacity_slots[4];
+	/* These are zero without a layer. */
+	float layer_plane[4];
+	float layer_params[4];
 } AeronSceneFogGPU;
+
+/* The table that gives a noise value's rank has this many values. It must be a
+ * multiple of 4 and match scene_fog_noise.comp.hlsl. */
+#define AERON_SCENE_FOG_NOISE_RANKS 128
+#define AERON_SCENE_FOG_NOISE_OCTAVES 3
+
+/* These values move and change the clouds' noise. scene_fog_noise.comp.hlsl
+ * explains them. */
+typedef struct AeronSceneFogNoiseMotion {
+	float places[2 * AERON_SCENE_FOG_NOISE_OCTAVES][4];
+	float swirls[2][4];
+} AeronSceneFogNoiseMotion;
 
 /* One view's lit fog cells (fog.c): two volumes that swap between this
  * frame and the previous one. It also keeps what is needed to find a point
@@ -424,10 +439,35 @@ typedef struct AeronSceneFogHistory {
 	/* The spot lights averaged over frames (scene_fog_spot.comp), taking
 	 * turns like `lit`. */
 	AeronTexture* spot[2];
+	/* These hold the sunlight on the clouds (scene_fog_light_impl.hlsli
+	 * g_sun), and take turns like `lit`. */
+	AeronTexture* sun[2];
+	/* `picture` holds the fog in front of the sky. `picture_average` holds its
+	 * colour and depth averaged over frames. `picture_count` holds how many
+	 * frames are in each pixel's average, and how fast the clouds slide there.
+	 * Both take turns like `lit` (scene_fog_picture_impl.hlsli). */
+	AeronTexture* picture;
+	AeronTexture* picture_average[2];
+	AeronTexture* picture_count[2];
+	uint32_t picture_dims[2];
+	uint64_t picture_frame; /* the frame (ao_frame) that wrote them; 0: none */
+	int picture_sun;        /* set when the sun lit the clouds */
+	/* These have the picture's size. `ship_depths` holds which ships are under
+	 * each pixel (scene_fog_ship_depths.comp), and `ships` the fog in front of
+	 * them, for their shaders. `ships_near`, `ships_far` and `ships_info` hold
+	 * that fog averaged over frames, and take turns like `lit`
+	 * (scene_fog_ships_impl.hlsli). */
+	AeronTexture* ship_depths;
+	AeronTexture* ships;
+	AeronTexture* ships_near[2];
+	AeronTexture* ships_far[2];
+	AeronTexture* ships_info[2];
+	uint64_t ships_frame; /* the frame (ao_frame) that wrote them; 0: none */
 	uint32_t dims[3];
 	int read;       /* the volume that holds the previous frame */
 	uint64_t frame; /* the frame (ao_frame) that wrote it; 0: none */
 	int clouds;
+	int cloud_sun; /* set when the sun lit the clouds */
 	/* The previous frame's mapping, scene origin and time. */
 	AeronSceneFogGPU mapping;
 	double world_origin[3];
@@ -480,13 +520,10 @@ typedef struct AeronSceneLightingUniformGPU {
 	float emissive_light_strengths[4];
 } AeronSceneLightingUniformGPU;
 
-/* Layout checks against the HLSL blocks (ClusteredLightUniform, 96 bytes;
- * with the environment, the debug material, the emission, the render size,
- * the probe set, its occlusion grid, the reflecting floor, the light list,
- * the fog with the effects' opacity values and the emissive light, 784
- * bytes). */
+/* These sizes must match the ClusteredLightUniform block in HLSL, first
+ * without AERON_SCENE_LIGHTING_ENVIRONMENT, then with it. */
 typedef char AeronSceneClusterUniformSizeCheck[sizeof(AeronSceneClusterUniformGPU) == 96 ? 1 : -1];
-typedef char AeronSceneLightingUniformSizeCheck[sizeof(AeronSceneLightingUniformGPU) == 784 ? 1 : -1];
+typedef char AeronSceneLightingUniformSizeCheck[sizeof(AeronSceneLightingUniformGPU) == 816 ? 1 : -1];
 typedef char AeronSceneLightListSizeCheck[AERON_SCENE_LIGHT_LIST_MAX == 8 ? 1 : -1];
 typedef char AeronSceneFarLightCountCheck[AERON_SCENE_LIGHT_LIST_FAR_MAX == 2 ? 1 : -1];
 
@@ -716,7 +753,7 @@ struct AeronScene3D {
 	uint8_t* shadow_bound_valid;
 	uint8_t* shadow_caster_valid;
 	AeronSceneShadowFitHistory shadow_fit_history[AERON_SCENE_SHADOW_MAX_CASCADES];
-	/* The fog's shadow map (AeronScene_SetFogQuality 3). It covers the fog
+	/* The fog's shadow map (AeronScene_SetFogQuality 2). It covers the fog
 	 * volume's frustum and holds only the casters whose shafts are wide
 	 * enough to show in the fog. It is drawn with the cascades when
 	 * fog_shadow_active is set. */
@@ -1092,12 +1129,29 @@ struct AeronScene3D {
 	float fog_cloud_extra;
 	float fog_sky_opacity;
 	float fog_range;
-	int fog_sky_tried;
-	AeronShader* fog_sky_fs;
-	AeronGraphicsPipeline* fog_sky_pipe;
-	/* The fog volume (fog.c): the integrated volume and the one at twice
-	 * its resolution across the view that the draws read, shared by the
-	 * views, and the placeholder they read without a volume;
+	/* AeronScene_SetFog sets the layer's values. `fog_layer_cloud_extra` is
+	 * the density that the layer's clouds add. `fog_layer_toward` is a unit
+	 * vector that points from the base fog to the layer. Along it, the fog
+	 * starts to change at `fog_layer_first`, in world units from the world's
+	 * origin, and the change ends `fog_layer_height` farther. These are
+	 * doubles because in a large world, a float's rounding would move the
+	 * plane by metres. */
+	int fog_layer_set;
+	float fog_layer_density;
+	float fog_layer_cloud_extra;
+	double fog_layer_toward[3];
+	double fog_layer_first;
+	double fog_layer_height;
+	/* These draw the fog in front of the sky (scene_draw_fog_sky). Add 1 to
+	 * the index for a fog with a layer, and 2 when the fog is in the
+	 * picture. */
+	int fog_sky_tried[4];
+	AeronShader* fog_sky_fs[4];
+	AeronGraphicsPipeline* fog_sky_pipe[4];
+	/* The fog volume (fog.c): the integrated volume, which the draws read when
+	 * the fog has clouds, and the one at twice its resolution across the view,
+	 * which they read without clouds, both shared by the views; the
+	 * placeholder they read without a volume;
 	 * the cloud noise and its samplers; and each view's lit cells for this
 	 * frame and the previous one. `fog_volume_active` is set for the view
 	 * being rendered. */
@@ -1105,16 +1159,37 @@ struct AeronScene3D {
 	AeronTexture* fog_volume_fine;
 	/* This frame's spot lights, before they are averaged over frames. */
 	AeronTexture* fog_spot;
+	/* The point lights' light in each of the volume's columns
+	 * (scene_fog_integrate_impl.hlsli g_lights). */
+	AeronTexture* fog_lights;
 	AeronTexture* fog_volume_placeholder;
 	AeronTexture* fog_noise;
+	/* These change the clouds' shapes over time (fog.c fog_noise_evolve).
+	 * `fog_noise_octaves` holds the octaves that `fog_noise` is made of.
+	 * `fog_noise_range` and `fog_noise_ranks` turn their sum into the values of
+	 * `fog_noise`. `fog_noise_evolving` holds the current shapes, and
+	 * `fog_noise_made` the values that they were made with. */
+	AeronTexture* fog_noise_octaves;
+	AeronTexture* fog_noise_evolving;
+	AeronComputePipeline* fog_noise_pipe;
+	float fog_noise_range[2];
+	float fog_noise_ranks[AERON_SCENE_FOG_NOISE_RANKS];
+	AeronSceneFogNoiseMotion fog_noise_made;
 	AeronSampler* fog_noise_sampler;
 	AeronSampler* fog_history_sampler;
 	AeronSceneFogHistory fog_history[AERON_MAX_VIEWS];
 	uint32_t fog_volume_dims[3];
 	int fog_volume_tried;
 	int fog_volume_failed;
-	AeronComputePipeline* fog_light_pipe;
-	AeronComputePipeline* fog_integrate_pipe;
+	/* Index 1 lights the clouds with the sun. */
+	AeronComputePipeline* fog_light_pipe[2];
+	AeronComputePipeline* fog_integrate_pipe[2];
+	AeronComputePipeline* fog_picture_pipe[2];
+	AeronComputePipeline* fog_ships_pipe[2];
+	AeronComputePipeline* fog_ship_depths_pipe;
+	/* What AeronSceneFogVolume_Build keeps for AeronSceneFogVolume_BuildPictures
+	 * (fog.c). */
+	struct AeronSceneFogPictureInputs* fog_picture_inputs;
 	AeronComputePipeline* fog_upsample_pipe;
 	AeronComputePipeline* fog_spot_pipe;
 	int fog_volume_active;
@@ -1571,8 +1646,15 @@ void AeronSceneInternal_BindFrameUniforms(struct AeronScene3D* s, AeronRenderPas
 
 /* The fog's shader values for the current view (zero without fog). */
 void AeronSceneInternal_FogGPU(const struct AeronScene3D* s, AeronSceneFogGPU* out);
+/* Returns the optical depth of the fog in front of the least fogged part of a
+ * world box, for the view being rendered. That part keeps exp(-depth) of its
+ * light. `distance` is the distance to the box's nearest point, or less. The
+ * result leaves out the clouds and the clear space around the camera, so the
+ * real depth can only be larger. It's 0 without fog. */
+float AeronSceneInternal_FogLeastDepth(const struct AeronScene3D* s, const AeronSceneInstanceBox* box,
+									   float distance);
 /* The view depth that the fog's shadow map must cover: the volume's range.
- * 0 when the fog takes no shadows: below quality 3, without fog, or without
+ * 0 when the fog takes no shadows: below quality 2, without fog, or without
  * a sun glow. */
 float AeronSceneInternal_FogShadowRange(const struct AeronScene3D* s);
 /* Nonzero when the fog draws over the sky: when it has a sky opacity, or
@@ -1585,12 +1667,25 @@ int AeronSceneInternal_FogCoversSky(const struct AeronScene3D* s);
 void AeronSceneFogVolume_Prepare(struct AeronScene3D* s, int meshes);
 /* Fills the volume for the view being rendered, when it reads one. */
 void AeronSceneFogVolume_Build(struct AeronScene3D* s, AeronCommandBuffer* cmd);
+/* Nonzero when the view's fog has clouds. The depth prepass must then run, and
+ * AeronSceneFogVolume_BuildPictures after it. */
+int AeronSceneFogVolume_NeedsDepth(const struct AeronScene3D* s);
+/* Draws the pictures of the fog in front of the sky and of the ships, from the
+ * prepass's depth. Call before the forward pass. */
+void AeronSceneFogVolume_BuildPictures(struct AeronScene3D* s, AeronCommandBuffer* cmd);
 void AeronSceneFogVolume_Release(struct AeronScene3D* s);
 /* The volume for the view being rendered, or without one a placeholder
  * that the shaders don't read. */
 AeronTexture* AeronSceneFogVolume_Texture(const struct AeronScene3D* s);
 /* Binds AeronSceneFogVolume_Texture as storage texture 0 of `stage`. */
 void AeronSceneFogVolume_Bind(const struct AeronScene3D* s, AeronRenderPass* pass, AeronShaderStage stage);
+/* Returns this frame's picture of the fog in front of the current view's sky, and
+ * sets `dims` to its size. Returns NULL when the sky must read the volume
+ * instead. */
+AeronTexture* AeronSceneFogVolume_Picture(const struct AeronScene3D* s, uint32_t dims[2]);
+/* Returns this frame's picture of the fog in front of the current view's ships,
+ * or without one a placeholder that the shaders don't read. */
+AeronTexture* AeronSceneFogVolume_Ships(const struct AeronScene3D* s);
 /* The probe set an instance's colour draws use; -1 for none. */
 int32_t AeronSceneInternal_InstanceProbeSet(const struct AeronScene3D* s,
 											const AeronSceneMeshInstance* instance);
@@ -1614,7 +1709,8 @@ void AeronSceneInternal_ViewProjection(const struct AeronScene3D* s, int view, f
  * the particles', which holds its target once the kind has finished drawing in this view. */
 #define AERON_SCENE_EFFECTS_OPACITY_SLOTS 3
 /* The slots' values in the fog's block (AeronSceneFogGPU.effects_opacity, effects_opacity_camera and
- * effects_opacity_slots; AeronSceneInternal_FogGPU sets them). */
+ * effects_opacity_slots; AeronSceneInternal_FogGPU sets them, and uses the last of effects_opacity_slots for
+ * the fog). */
 void AeronSceneEffects_OpacityGPU(const struct AeronScene3D* s, AeronSceneFogGPU* out);
 /* Binds the slots as storage textures `first_slot` to `first_slot` + 2 of `stage`, with a placeholder in the
  * slots that hold no target. */

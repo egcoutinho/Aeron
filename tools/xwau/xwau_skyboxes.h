@@ -2,11 +2,12 @@
 #define AERON_XWAU_SKYBOXES_H
 
 /*
- * Converts the [SkyBoxes] sections of XWAU's missions (the cube maps of the
- * ddraw wrapper, from XWAU UPD 1.1.0) into entries of OpenXWA's environment
- * manifest, flight/environments/environments.yaml, and writes the manifest.
+ * Converts the [SkyBoxes] and [Clouds] sections of XWAU's missions (the cube
+ * maps and the clouds of the ddraw wrapper) into entries of OpenXWA's
+ * environment manifest, flight/environments/environments.yaml, and writes the
+ * manifest.
  *
- * The section is read from <mission>.ini with the C++ hook rules
+ * [SkyBoxes] is read from <mission>.ini with the C++ hook rules
  * (xwau_config.h), as the ddraw wrapper reads it:
  *   - AllRegions and Region0 to Region3 name a cube folder in the game
  *     folder. A folder loads when it holds exactly six files (files whose
@@ -47,14 +48,16 @@
  *     hides backdrops, it also gets `hidden_backdrop_lights: remove`, so the
  *     hidden backdrops that aren't suns don't light the ships. A region
  *     without a cube is `none`.
+ *   - the `fog` of each region with a cube and [Clouds] (xwau_clouds.h).
  * These make the import fail, because the importer can't keep them: a hide
  * or show list longer than the game allows, an AmbientMin out of range, and
  * cube folders whose names are too long. If two cube folders have the same
  * name, the second one gets _2 in <folder>, the third one _3, and so on. The
  * import doesn't convert these, and counts them as unsupported: a region
- * with an overlay but no cube, the Specular, AmbientInt and Illum keys of a
- * region with a cube, RenderMode, the Hangar*Rotation* keys, and the ReflectionRes
- * keys, because the importer bakes its reflection maps at a fixed size.
+ * with an overlay or clouds but no cube, the Specular, AmbientInt and Illum
+ * keys of a region with a cube, RenderMode, the Hangar*Rotation* keys, and
+ * the ReflectionRes keys, because the importer bakes its reflection maps at a
+ * fixed size.
  * Keys, tokens and folders that the ddraw wrapper ignores are ignored too.
  *
  * A Death Star mission without [SkyBoxes] gets the environment

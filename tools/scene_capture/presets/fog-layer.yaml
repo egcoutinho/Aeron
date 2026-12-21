@@ -1,0 +1,53 @@
+# This scene checks fog layers (the `above` and `below` keys of an
+# environment's fog), with ships above, inside and below thick fog. Change
+# `name` to use another environment of fog-layer-environments.yaml.
+width: 2560
+height: 1440
+frames: 1
+fps: 60
+pan_degrees_per_second: 0
+pan_direction_degrees: 0
+shutter: 0.5
+quality: 0
+reference_samples: 0
+msaa_samples: 2
+# game_scene mirrors the models, as the game does, so this culls the same
+# faces as the game.
+cull: back
+tonemap: agx
+output_dir: captures/fog-layer
+# Set this to the game-data directory containing mod/flight/models (converted
+# XWAU models). Relative paths are resolved from the working directory.
+asset_root: .
+models:
+  - mod/flight/models/awing.glb
+  - mod/flight/models/xwing.glb
+  - mod/flight/models/tiefighter.glb
+  - mod/flight/models/corelliantransport2.glb
+  - mod/flight/models/imperialstardestroyer.glb
+  - mod/flight/models/calamaricruisernew.glb
+game_scene:
+  # From a standalone Aeron checkout, use config/scene3d_defaults.yaml here,
+  # and `folder: tools/scene_capture/presets` below.
+  defaults: aeron/config/scene3d_defaults.yaml
+  # This points toward the sun, in the camera's axes (+X right, +Y down, +Z
+  # forward).
+  sun_direction: [-0.4, -0.7, -0.6]
+  sun_color: [2.513, 2.513, 2.513]
+  ambient: 0.08
+  # fog_quality goes from 0 (Low) to 2 (High), as in the game.
+  environment: { folder: aeron/tools/scene_capture/presets, manifest: fog-layer-environments.yaml, name: test.deck, fog_quality: 0 }
+  point_lights:
+    - { position: [-10, 3, 30], intensity: [0.767, 0.0767, 0.0575] }
+    - { position: [20, 0, 80], intensity: [0.0575, 0.575, 0.0767] }
+  # Positions are in metres, so a ship with a positive Y is below the camera.
+  instances:
+    - { model: mod/flight/models/tiefighter.glb, position: [-12, 4, 35], rotation_degrees: [150, 0, 0] }
+    - { model: mod/flight/models/xwing.glb, position: [8, -3, 50], rotation_degrees: [40, 0, 10] }
+    - { model: mod/flight/models/corelliantransport2.glb, position: [60, 15, 160], rotation_degrees: [-40, 10, 0] }
+    - { model: mod/flight/models/awing.glb, position: [-60, -40, 220], rotation_degrees: [20, 0, 0] }
+    - { model: mod/flight/models/imperialstardestroyer.glb, position: [-250, 150, 1200], rotation_degrees: [60, 0, 0] }
+    - { model: mod/flight/models/imperialstardestroyer.glb, position: [450, -250, 1800], rotation_degrees: [-70, 0, 0] }
+    - { model: mod/flight/models/calamaricruisernew.glb, position: [-500, -220, 2400], rotation_degrees: [30, 0, 0] }
+    - { model: mod/flight/models/calamaricruisernew.glb, position: [700, 320, 3000], rotation_degrees: [-50, 0, 0] }
+    - { model: mod/flight/models/calamaricruisernew.glb, position: [-1500, 100, 7000], rotation_degrees: [80, 0, 0] }

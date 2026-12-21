@@ -129,7 +129,10 @@ typedef struct AeronSceneClusteredLightStats {
  * repeating what another caster already casts on the rest of the scene.
  * SHADOW_DOUBLE_SIDED casts with both faces whatever the instance's cull
  * mode, so single-sided geometry (inward-facing walls) still blocks light
- * reaching it from behind. */
+ * reaching it from behind.
+ * NO_FOG_SHADOW casts no shadow in the fog's sun glow (the god rays), but
+ * still casts on other instances. It is for a ship right at the camera: the
+ * texels of the fog's shadow map are too large for a shadow seen that close. */
 enum {
 	AERON_SCENE_INSTANCE_NO_CAST_SHADOW = 1u << 0,
 	AERON_SCENE_INSTANCE_NO_RECEIVE_SHADOW = 1u << 1,
@@ -137,6 +140,7 @@ enum {
 	AERON_SCENE_INSTANCE_USE_RECEIVER_LOCAL_SHADOW = 1u << 3,
 	AERON_SCENE_INSTANCE_CAST_RECEIVER_LOCAL_ONLY = 1u << 4,
 	AERON_SCENE_INSTANCE_SHADOW_DOUBLE_SIDED = 1u << 5,
+	AERON_SCENE_INSTANCE_NO_FOG_SHADOW = 1u << 6,
 };
 
 /* An instance's material animation state (gltf_mesh.h, "Material
@@ -539,6 +543,12 @@ struct AeronPreparedEnvironment;
  * Its suns are not drawn; queue them with AeronScene_AddSkySun. */
 void AeronScene_SetSkyEnvironment(AeronScene3D* scene, const struct AeronPreparedEnvironment* environment);
 
+/* The fastest turbulence of the clouds, in cloud sizes per second
+ * (AeronSceneFogDesc `clouds_turbulence`). The large shapes then change in 30
+ * seconds. The clouds are blended over about 32 frames, so they would get blurry
+ * if they changed faster. */
+#define AERON_SCENE_FOG_MAX_TURBULENCE 0.01f
+
 /* Fog for this frame. Begin removes it, and so does NULL. Outside the
  * clouds, a surface at distance d keeps T = exp(-d * ln(20) / visibility)
  * of its light, and the fog's colour makes up the rest. The fog reaches
@@ -562,25 +572,37 @@ typedef struct AeronSceneFogDesc {
 	float extent;     /* world units; 0: the fog never stops */
 	int color_from_sky;
 	float sky_radiance_scale;
-	float color[3]; /* linear radiance */
+	float color[3]; /* linear radiance; the clouds' shadows darken it */
 	float sun_glow;
 	float sun_direction[3]; /* toward the light, world space */
 	float sun_color[3];     /* illuminance in W/m^2 */
-	/* Clouds: denser patches added on top of the fog (size 0: none). They
-	 * don't change the fog itself. `clouds_size` is the width of the large
-	 * clouds, in world units. `clouds_opacity` (0 to 1) is how much a cloud
-	 * that thick hides. `clouds_coverage` (0 to 1) is the fraction of space
-	 * inside clouds, `clouds_detail` (0 to 1) makes their edges more ragged,
-	 * and `drift` is their speed in world units per second. Clouds exist up
-	 * to `clouds_range` from the camera and fade out over the last 30% of
-	 * it. Only the volume has them (AeronScene_SetFogQuality); the formula
-	 * ignores them. */
+	/* Clouds: denser patches added on top of the fog (size 0: none). The sun
+	 * lights them in the fog's colour, whatever `sun_color` is, unless it is 0.
+	 * They shadow each other and the fog. `clouds_size` is the width of the
+	 * large clouds, in world units. `clouds_opacity` (0 to 1) is how much a
+	 * cloud that thick hides. `clouds_coverage` (0 to 1) is the fraction of
+	 * space inside clouds, `clouds_detail` (0 to 1) makes their edges more
+	 * ragged, and `drift` is their speed in world units per second. Clouds
+	 * exist up to `clouds_range` from the camera and fade out over the last
+	 * 30% of it. Only the volume has them (AeronScene_SetFogQuality); the
+	 * formula ignores them. */
 	float clouds_size;
 	float clouds_opacity;
 	float clouds_coverage;
 	float clouds_range;
 	float clouds_detail;
 	float drift[3];
+	/* These change the clouds' shapes over time. Both are speeds in world units
+	 * per second, so large clouds take longer to change than small ones.
+	 * `clouds_turbulence` is how fast eddies move and reshape the clouds. 0
+	 * keeps the shapes fixed, and more than AERON_SCENE_FOG_MAX_TURBULENCE times
+	 * `clouds_size` has no more effect. `clouds_rise` is how fast the clouds rise
+	 * along `layer_up`, or along the world's +Z without a layer. The large
+	 * shapes move at `drift` and rise at 0.3 times `clouds_rise`. The smallest
+	 * parts change 2.5 times as fast, move at 1.5 times `drift` and rise at 2.5
+	 * times `clouds_rise`. */
+	float clouds_turbulence;
+	float clouds_rise;
 	/* Clear space around the camera, in world units. Volume only. */
 	float start;
 	/* Scales how much the point lights light the fog: 1 is physically
@@ -595,6 +617,23 @@ typedef struct AeronSceneFogDesc {
 	 * time. */
 	double world_origin[3];
 	double time;
+	/* The layer is a second fog on the other side of a plane. The fields
+	 * above describe the fog up to `layer_altitude[0]`. From there to
+	 * `layer_altitude[1]`, which can be higher or lower, the visibility (0:
+	 * no fog) and the clouds' coverage and opacity change to the layer's. The
+	 * other fields apply to both fogs. Altitudes are distances from the
+	 * world's origin along `layer_up`, in world units, so they need
+	 * `world_origin`. There is no layer when the two altitudes are equal or
+	 * `layer_up` is zero.
+	 *
+	 * Along a line of sight, each of the two fogs reaches `extent`. The one
+	 * that the camera isn't in fades out over the last 8 degrees before the
+	 * horizon, which would be a sharp line otherwise. */
+	float layer_up[3];
+	double layer_altitude[2];
+	float layer_visibility;
+	float layer_clouds_coverage;
+	float layer_clouds_opacity;
 } AeronSceneFogDesc;
 
 void AeronScene_SetFog(AeronScene3D* scene, const AeronSceneFogDesc* fog);
@@ -602,11 +641,16 @@ void AeronScene_SetFog(AeronScene3D* scene, const AeronSceneFogDesc* fog);
 /* How the fog is drawn, for every scene. 0 uses the formula above. 1 (low)
  * and 2 (high) fill a grid of cells that follows the view, 80 or 160 cells
  * across, up to the visibility distance. Meshes, effects and the sky read
- * the grid, and the formula covers the distance past it. 3 is 2, plus the
+ * the grid, and the formula covers the distance past it. 2 also adds the
  * shadows of the meshes in the key light's glow (`sun_glow`), from a shadow
  * map of their own. The default is 2. */
 void AeronScene_SetFogQuality(int quality);
 int AeronScene_FogQuality(void);
+
+/* Turns the sunlight on the fog's clouds, and the clouds' shadows, on (the
+ * default) or off, for every scene. */
+void AeronScene_SetFogCloudSunlight(int enabled);
+int AeronScene_FogCloudSunlight(void);
 
 /* Queue one visible sun for this frame (reset by Begin), drawn on the sky
  * at infinity along the light's world direction, after the sky cube and
@@ -696,7 +740,8 @@ void AeronScene_SetShadowCasterMinSize(AeronScene3D* scene, float min_px);
  * the nearest point of its bounds, unless it asks for full detail
  * (AeronSceneMeshInstance.full_detail). Every pass of the frame draws that
  * level. Fog makes errors harder to see, so the more the fog hides an
- * instance, the larger the error it may show, up to 8 times this value. */
+ * instance, the larger the error it may show, up to 8 times this value. With
+ * a fog layer, the part of the instance with the least fog counts. */
 void AeronScene_SetLodMaxError(AeronScene3D* scene, float max_error_px);
 
 /* For comparisons: draws every instance at this level of detail, or at its
