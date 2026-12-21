@@ -1869,6 +1869,49 @@ static void write_tie(const char* path, size_t count, const char* const* names, 
 	free(data);
 }
 
+static void test_stock_tour(const char* scratch) {
+	char game[1024], stock[1024], path[1300];
+	snprintf(game, sizeof game, "%s/tour_game", scratch);
+	snprintf(stock, sizeof stock, "%s/tour_stock", scratch);
+	snprintf(path, sizeof path, "%s/Missions", game);
+	MakeDirs(path);
+	snprintf(path, sizeof path, "%s/MISSIONS", stock);
+	MakeDirs(path);
+	check(XwauGameFiles_HasStockTour(game, stock),
+		  "stock tour: an installation without a mission list has it");
+
+	snprintf(path, sizeof path, "%s/MISSIONS/MISSION.LST", stock);
+	write_file(path, "//\r\n!BATTLE_0_HEADER![Prologue]\r\n//\r\n"
+					 "0\r\n1B0M1FW.tie\r\n!MISSION_0_DESC!Transport Operations\r\n"
+					 "1\r\n* 1B0M2FW.tie\r\n!MISSION_1_DESC!Weapons\r\n"
+					 "//\r\n!BATTLE_1_HEADER![Battle 1]\r\n//\r\n"
+					 "7\r\n* 1B1M1.tie\r\n!MISSION_7_DESC!Strike\r\n");
+	snprintf(path, sizeof path, "%s/Missions/Mission.lst", game);
+	write_file(path, "//\n[Prologue, renamed]\n"
+					 "0\n1b0m1fw.TIE\nTransport Operations, with a fixed title\n"
+					 "1\n* 1b0m2fw.TIE\n!MISSION_1_DESC!Weapons\n"
+					 "[Battle 1]\n"
+					 "7\n* 1B1M1.tie\nStrike\n");
+	check(XwauGameFiles_HasStockTour(game, stock),
+		  "stock tour: the titles, the sections, the case and the mark don't count");
+
+	write_file(path, "0\n1B0M1FW.tie\nTransport Operations\n"
+					 "1\n* 1B0M2FW.tie\nWeapons\n"
+					 "8\n* 1B1M1.tie\nStrike\n");
+	check(!XwauGameFiles_HasStockTour(game, stock),
+		  "stock tour: a different mission number is a different tour");
+
+	write_file(path, "0\n1B0M1FW.tie\nTransport Operations\n"
+					 "1\n* 1B0M2FW.tie\nWeapons\n"
+					 "7\n* 1B1M1-new.tie\nStrike\n");
+	check(!XwauGameFiles_HasStockTour(game, stock),
+		  "stock tour: a different mission file is a different tour");
+
+	write_file(path, "0\n1B0M1FW.tie\nTransport Operations\n"
+					 "1\n* 1B0M2FW.tie\nWeapons\n");
+	check(!XwauGameFiles_HasStockTour(game, stock), "stock tour: fewer missions is a different tour");
+}
+
 static void test_mission_files(const char* scratch) {
 	char game[1024], stock[1024], out[1024], path[1300];
 	snprintf(game, sizeof game, "%s/mf_game", scratch);
@@ -4155,6 +4198,7 @@ int main(void) {
 	test_objects(scratch);
 	test_hangars(scratch);
 	test_game_files(scratch);
+	test_stock_tour(scratch);
 	test_mission_files(scratch);
 	test_flight_settings(scratch);
 	test_exe_patches(scratch);

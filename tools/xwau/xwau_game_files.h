@@ -41,4 +41,15 @@
  * stock game's folder, to compare with. Returns false on an error. */
 bool XwauGameFiles_Copy(const char* game, const char* stock_game, const char* out);
 
+/* Returns whether the installation `game` has the stock game's tour of duty.
+ * It does when the Missions/MISSION.LST of both folders list the same mission
+ * numbers and mission files in the same order. The case of the file names
+ * and the "* " mark in front of them are ignored. Titles aren't compared, so
+ * a mod that only fixes a title still has the stock tour. An installation
+ * without the list also has the stock tour.
+ *
+ * A pilot file stores its progress by mission number, so a pilot can only be
+ * shared between games with the same tour. */
+bool XwauGameFiles_HasStockTour(const char* game, const char* stock_game);
+
 #endif /* AERON_XWAU_GAME_FILES_H */

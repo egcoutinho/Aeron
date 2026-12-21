@@ -21,6 +21,88 @@ typedef struct Copy {
 	XwauLines missing_stock_files; /* the stock files that the installation doesn't have */
 } Copy;
 
+/* Appends the mission numbers and the mission files of the mission list
+ * `text` to `out`, one line for each mission: "<number> <file>", with the
+ * file in lower case. The list is read as the game reads it: lines that
+ * start with "//" are skipped, a "!KEY!" in front of a line is dropped, and
+ * a line that starts with '[' names a section. Each mission then has three
+ * lines: its number, its file with an optional "* " in front, and its
+ * title. */
+static void tour_missions(const char* text, size_t size, TextBuffer* out) {
+	/* The next line of the mission is 0: its number, 1: its file, 2: its
+	   title. */
+	int part = 0;
+	int number = 0;
+	for (size_t start = 0; start < size;) {
+		size_t end = start;
+		while (end < size && text[end] != '\n')
+			++end;
+		const char* line = text + start;
+		size_t length = end - start;
+		start = end + 1;
+		while (length && (line[length - 1] == '\r' || line[length - 1] == ' ' || line[length - 1] == '\t'))
+			--length;
+		if (part == 0 && length >= 2 && line[0] == '/' && line[1] == '/')
+			continue;
+		if (length && line[0] == '!') {
+			const char* close = memchr(line + 1, '!', length - 1);
+			if (close) {
+				length -= (size_t)(close + 1 - line);
+				line = close + 1;
+			}
+		}
+		if (part == 0) {
+			if (!length || line[0] == '[')
+				continue;
+			char digits[16];
+			snprintf(digits, sizeof digits, "%.*s", (int)length, line);
+			number = atoi(digits);
+			part = 1;
+		} else if (part == 1) {
+			if (length && line[0] == '*') {
+				++line;
+				--length;
+			}
+			while (length && (line[0] == ' ' || line[0] == '\t')) {
+				++line;
+				--length;
+			}
+			char file[256];
+			snprintf(file, sizeof file, "%.*s", (int)length, line);
+			LowerInPlace(file);
+			TextAppend(out, "%d %s\n", number, file);
+			part = 2;
+		} else {
+			part = 0;
+		}
+	}
+}
+
+/* Reads the tour missions of the installation `game` into `out`. Returns
+ * false when its Missions/MISSION.LST is missing or can't be read. */
+static bool read_tour(const char* game, TextBuffer* out) {
+	char path[1024];
+	size_t size = 0;
+	char* text =
+		Xwau_FindFile(game, "Missions/MISSION.LST", path, sizeof path) ? ReadWholeFile(path, &size) : NULL;
+	if (!text)
+		return false;
+	tour_missions(text, size, out);
+	free(text);
+	return true;
+}
+
+bool XwauGameFiles_HasStockTour(const char* game, const char* stock_game) {
+	TextBuffer tour = { 0 }, stock = { 0 };
+	bool same = true;
+	if (read_tour(game, &tour) && read_tour(stock_game, &stock) && !tour.failed && !stock.failed)
+		same = tour.length == stock.length &&
+			   (tour.length == 0 || memcmp(tour.text, stock.text, tour.length) == 0);
+	free(tour.text);
+	free(stock.text);
+	return same;
+}
+
 /* The path of `path` relative to the installation `game`. `path` comes from
  * Xwau_FindFile or Xwau_FindDir, so it starts with `game`. */
 static const char* relative(const char* game, const char* path) {
