@@ -4,6 +4,7 @@
 #include "aeron/config_file.h"
 #include "aeron/scene/environment.h"
 #include "aeron/scene/probe_set.h"
+#include "aeron/time.h"
 #include "aeron/vfs.h"
 #include "bc6h_codec.h"
 #include "bc7_codec.h"
@@ -19,7 +20,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #define BAKE_PI 3.14159265358979323846
 
@@ -951,10 +951,7 @@ static bool read_panorama(const char* path, float** rgb, int* w, int* h) {
 	return true;
 }
 
-static double now_seconds(void) {
-	struct timespec t;
-	return timespec_get(&t, TIME_UTC) ? (double)t.tv_sec + (double)t.tv_nsec * 1e-9 : 0.0;
-}
+static double now_seconds(void) { return (double)Aeron_NowUs() / 1e6; }
 
 /* Blurs each probe's radiance cube with GGX, and encodes the cubes as one
  * cube array, probe k in layer k. */
