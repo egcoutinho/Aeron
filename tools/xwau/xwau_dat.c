@@ -1,4 +1,5 @@
 #include "xwau_dat.h"
+#include "aeron/byte_order.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,12 +23,6 @@
 static void set_error(char* error, size_t error_size, const char* path, const char* message) {
 	if (error && error_size)
 		snprintf(error, error_size, "%s: %s", path, message);
-}
-
-static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
-
-static uint32_t rd32(const uint8_t* p) {
-	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static void* lzma_alloc(ISzAllocPtr p, size_t size) {
@@ -100,9 +95,9 @@ static bool decode_blocks(XwauDatEncoding encoding, const uint8_t* data, size_t 
  * (DatImage.cs, src/xwa_formats/xwa_2d/xwa_dat.c). */
 static bool decode_indexed(const char* path, uint32_t w, uint32_t h, const uint8_t* payload, size_t size,
 						   XwauDatImage* out, char* error, size_t error_size) {
-	const uint32_t color_offset = rd32(payload + 4);
-	const uint32_t rows_offset = rd32(payload + 8);
-	const uint32_t color_count = rd32(payload + XWAU_DAT_IMAGE_COLORS_OFFSET);
+	const uint32_t color_offset = Aeron_ReadU32Le(payload + 4);
+	const uint32_t rows_offset = Aeron_ReadU32Le(payload + 8);
+	const uint32_t color_count = Aeron_ReadU32Le(payload + XWAU_DAT_IMAGE_COLORS_OFFSET);
 	const size_t texels = (size_t)w * h;
 	if (!color_count || color_count > 256 || color_offset > size ||
 		3u * (size_t)color_count > size - color_offset || rows_offset > size ||
@@ -136,9 +131,9 @@ static bool decode_indexed(const char* path, uint32_t w, uint32_t h, const uint8
  * no alpha pairs (Xwa2d_DecodeDatSprite in src/xwa_formats/xwa_2d/xwa_dat.c). */
 static bool decode_rle(const char* path, uint16_t format, uint32_t w, uint32_t h, const uint8_t* payload,
 					   size_t size, XwauDatImage* out, char* error, size_t error_size) {
-	const uint32_t color_offset = rd32(payload + 4);
-	const uint32_t rows_offset = rd32(payload + 8);
-	const uint32_t color_count = rd32(payload + XWAU_DAT_IMAGE_COLORS_OFFSET);
+	const uint32_t color_offset = Aeron_ReadU32Le(payload + 4);
+	const uint32_t rows_offset = Aeron_ReadU32Le(payload + 8);
+	const uint32_t color_count = Aeron_ReadU32Le(payload + XWAU_DAT_IMAGE_COLORS_OFFSET);
 	if (!color_count || color_count > 256 || color_offset > size ||
 		3u * (size_t)color_count > size - color_offset || rows_offset >= size) {
 		set_error(error, error_size, path, "invalid run-length image");
@@ -299,19 +294,20 @@ XwauDat* XwauDat_Open(const char* path, char* error, size_t error_size) {
 	/* The file header holds the signature, group format, group count, image
 	 * count and length. It is followed by 12 more bytes when the group format
 	 * is not zero, and then by 4 bytes. */
-	if (size < 18 || (rd32(file) | ((uint64_t)rd32(file + 4) << 32)) != XWAU_DAT_SIGNATURE) {
+	if (size < 18 ||
+		(Aeron_ReadU32Le(file) | ((uint64_t)Aeron_ReadU32Le(file + 4) << 32)) != XWAU_DAT_SIGNATURE) {
 		set_error(error, error_size, path, "not a DAT file");
 		XwauDat_Close(dat);
 		return NULL;
 	}
-	const uint16_t group_format = rd16(file + 8);
-	const uint16_t group_count = rd16(file + 10);
+	const uint16_t group_format = Aeron_ReadU16Le(file + 8);
+	const uint16_t group_count = Aeron_ReadU16Le(file + 10);
 	size_t pos = 18 + (group_format ? 12 : 0) + 4;
 	uint32_t total_images = 0;
 	for (uint16_t g = 0; g < group_count; ++g) {
 		if (pos + 8 > size)
 			goto truncated;
-		total_images += rd16(file + pos + 2);
+		total_images += Aeron_ReadU16Le(file + pos + 2);
 		pos += 8 + (group_format ? 12 : 0) + 4;
 	}
 	dat->entries = (XwauDatEntry*)calloc(total_images ? total_images : 1, sizeof *dat->entries);
@@ -329,12 +325,12 @@ XwauDat* XwauDat_Open(const char* path, char* error, size_t error_size) {
 			goto truncated;
 		const uint8_t* h = file + pos;
 		XwauDatEntry* e = &dat->entries[dat->count++];
-		e->format = rd16(h);
-		e->width = rd16(h + 2);
-		e->height = rd16(h + 4);
-		e->group = (int16_t)rd16(h + 10);
-		e->image = (int16_t)rd16(h + 12);
-		e->bytes = rd32(h + 14);
+		e->format = Aeron_ReadU16Le(h);
+		e->width = Aeron_ReadU16Le(h + 2);
+		e->height = Aeron_ReadU16Le(h + 4);
+		e->group = (int16_t)Aeron_ReadU16Le(h + 10);
+		e->image = (int16_t)Aeron_ReadU16Le(h + 12);
+		e->bytes = Aeron_ReadU32Le(h + 14);
 		pos += 18;
 		if (e->bytes < XWAU_DAT_IMAGE_HEADER_BYTES || pos + e->bytes > size)
 			goto truncated;
@@ -359,9 +355,9 @@ bool XwauDat_ReadGroupIds(const char* path, int** ids, size_t* count, char* erro
 	/* The same file header and group headers as in XwauDat_Open. */
 	uint8_t header[18], group[24];
 	bool ok = fread(header, 1, sizeof header, f) == sizeof header &&
-			  (rd32(header) | ((uint64_t)rd32(header + 4) << 32)) == XWAU_DAT_SIGNATURE;
-	const uint16_t group_format = ok ? rd16(header + 8) : 0;
-	const uint16_t group_count = ok ? rd16(header + 10) : 0;
+			  (Aeron_ReadU32Le(header) | ((uint64_t)Aeron_ReadU32Le(header + 4) << 32)) == XWAU_DAT_SIGNATURE;
+	const uint16_t group_format = ok ? Aeron_ReadU16Le(header + 8) : 0;
+	const uint16_t group_count = ok ? Aeron_ReadU16Le(header + 10) : 0;
 	const size_t group_bytes = 8 + (group_format ? 12 : 0) + 4;
 	if (ok && fseek(f, (long)(18 + (group_format ? 12 : 0) + 4), SEEK_SET) != 0)
 		ok = false;
@@ -376,8 +372,8 @@ bool XwauDat_ReadGroupIds(const char* path, int** ids, size_t* count, char* erro
 		if (fread(group, 1, group_bytes, f) != group_bytes) {
 			set_error(error, error_size, path, "truncated DAT file");
 			ok = false;
-		} else if (rd16(group + 2) != 0) {
-			(*ids)[(*count)++] = (int16_t)rd16(group);
+		} else if (Aeron_ReadU16Le(group + 2) != 0) {
+			(*ids)[(*count)++] = (int16_t)Aeron_ReadU16Le(group);
 		}
 	}
 	fclose(f);
@@ -437,8 +433,8 @@ bool XwauDat_GetImageInfo(const XwauDat* dat, int group, int image, XwauDatImage
 		out->format = e->format;
 		out->width = e->width;
 		out->height = e->height;
-		out->offset_x = (int32_t)rd32(dat->file + e->offset + 24);
-		out->offset_y = (int32_t)rd32(dat->file + e->offset + 28);
+		out->offset_x = (int32_t)Aeron_ReadU32Le(dat->file + e->offset + 24);
+		out->offset_y = (int32_t)Aeron_ReadU32Le(dat->file + e->offset + 28);
 		return true;
 	}
 	return false;
@@ -451,7 +447,7 @@ bool XwauDat_LoadImageFrom(const XwauDat* dat, int group, int image, XwauDatImag
 		const XwauDatEntry* e = &dat->entries[i];
 		if (e->group != group || e->image != image)
 			continue;
-		const int32_t colors = (int32_t)rd32(dat->file + e->offset + XWAU_DAT_IMAGE_COLORS_OFFSET);
+		const int32_t colors = (int32_t)Aeron_ReadU32Le(dat->file + e->offset + XWAU_DAT_IMAGE_COLORS_OFFSET);
 		return decode_image(dat->path, e->format, e->width, e->height, colors,
 							dat->file + e->offset + XWAU_DAT_IMAGE_HEADER_BYTES,
 							e->bytes - XWAU_DAT_IMAGE_HEADER_BYTES, out, error, error_size);

@@ -1,4 +1,5 @@
 #include "xwau_sound_banks.h"
+#include "aeron/byte_order.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -117,20 +118,6 @@ bool XwauSoundBanks_ParseLine(const char* line, XwauSoundLine* out) {
 
 /* ---- WAV files ------------------------------------------------------------ */
 
-static unsigned read16(const uint8_t* p) { return (unsigned)p[0] | (unsigned)p[1] << 8; }
-
-static uint32_t read32(const uint8_t* p) { return read16(p) | (uint32_t)read16(p + 2) << 16; }
-
-static void write16(uint8_t* p, unsigned v) {
-	p[0] = (uint8_t)v;
-	p[1] = (uint8_t)(v >> 8);
-}
-
-static void write32(uint8_t* p, uint32_t v) {
-	write16(p, v & 0xffff);
-	write16(p + 2, v >> 16);
-}
-
 static int16_t clamp16(int v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v); }
 
 /* A 16-bit PCM WAV file with `frames` frames of `channels` channels. */
@@ -140,17 +127,17 @@ static uint8_t* new_wav(unsigned channels, uint32_t rate, size_t frames, size_t*
 	if (!wav)
 		return NULL;
 	memcpy(wav, "RIFF", 4);
-	write32(wav + 4, (uint32_t)(36 + bytes));
+	Aeron_WriteU32Le(wav + 4, (uint32_t)(36 + bytes));
 	memcpy(wav + 8, "WAVEfmt ", 8);
-	write32(wav + 16, 16);
-	write16(wav + 20, 1);
-	write16(wav + 22, channels);
-	write32(wav + 24, rate);
-	write32(wav + 28, rate * channels * 2);
-	write16(wav + 32, channels * 2);
-	write16(wav + 34, 16);
+	Aeron_WriteU32Le(wav + 16, 16);
+	Aeron_WriteU16Le(wav + 20, 1);
+	Aeron_WriteU16Le(wav + 22, channels);
+	Aeron_WriteU32Le(wav + 24, rate);
+	Aeron_WriteU32Le(wav + 28, rate * channels * 2);
+	Aeron_WriteU16Le(wav + 32, channels * 2);
+	Aeron_WriteU16Le(wav + 34, 16);
 	memcpy(wav + 36, "data", 4);
-	write32(wav + 40, (uint32_t)bytes);
+	Aeron_WriteU32Le(wav + 40, (uint32_t)bytes);
 	*size = 44 + bytes;
 	return wav;
 }
@@ -166,11 +153,11 @@ static int pcm_sample(const uint8_t* p, unsigned bits, bool is_float) {
 		case 8:
 			return (p[0] - 128) * 256;
 		case 16:
-			return (int16_t)read16(p);
+			return (int16_t)Aeron_ReadU16Le(p);
 		case 24:
-			return (int16_t)read16(p + 1);
+			return (int16_t)Aeron_ReadU16Le(p + 1);
 		default:
-			return (int16_t)read16(p + 2);
+			return (int16_t)Aeron_ReadU16Le(p + 2);
 	}
 }
 
@@ -179,16 +166,16 @@ static uint8_t* decode_ms_adpcm(const uint8_t* fmt, uint32_t fmt_size, const uin
 								size_t* out_size) {
 	static const int adaptation[16] = { 230, 230, 230, 230, 307, 409, 512, 614,
 										768, 614, 512, 409, 307, 230, 230, 230 };
-	const unsigned channels = read16(fmt + 2);
-	const unsigned block_align = read16(fmt + 12);
+	const unsigned channels = Aeron_ReadU16Le(fmt + 2);
+	const unsigned block_align = Aeron_ReadU16Le(fmt + 12);
 	if (fmt_size < 22 || channels < 1 || channels > 2 || block_align < 7 * channels)
 		return NULL;
-	const unsigned per_block = read16(fmt + 18);
-	const unsigned coefs = read16(fmt + 20);
+	const unsigned per_block = Aeron_ReadU16Le(fmt + 18);
+	const unsigned coefs = Aeron_ReadU16Le(fmt + 20);
 	if (per_block < 2 || fmt_size < 22 + coefs * 4)
 		return NULL;
 	const size_t blocks = (size + block_align - 1) / block_align;
-	uint8_t* wav = new_wav(channels, read32(fmt + 4), blocks * per_block, out_size);
+	uint8_t* wav = new_wav(channels, Aeron_ReadU32Le(fmt + 4), blocks * per_block, out_size);
 	if (!wav)
 		return NULL;
 	uint8_t* out = wav + 44;
@@ -201,16 +188,16 @@ static uint8_t* decode_ms_adpcm(const uint8_t* fmt, uint32_t fmt_size, const uin
 		int c1[2], c2[2], delta[2], s1[2], s2[2];
 		for (unsigned ch = 0; ch < channels; ++ch) {
 			const unsigned predictor = block[ch] < coefs ? block[ch] : 0;
-			c1[ch] = (int16_t)read16(fmt + 22 + predictor * 4);
-			c2[ch] = (int16_t)read16(fmt + 24 + predictor * 4);
-			delta[ch] = (int16_t)read16(block + channels + ch * 2);
-			s1[ch] = (int16_t)read16(block + channels * 3 + ch * 2);
-			s2[ch] = (int16_t)read16(block + channels * 5 + ch * 2);
+			c1[ch] = (int16_t)Aeron_ReadU16Le(fmt + 22 + predictor * 4);
+			c2[ch] = (int16_t)Aeron_ReadU16Le(fmt + 24 + predictor * 4);
+			delta[ch] = (int16_t)Aeron_ReadU16Le(block + channels + ch * 2);
+			s1[ch] = (int16_t)Aeron_ReadU16Le(block + channels * 3 + ch * 2);
+			s2[ch] = (int16_t)Aeron_ReadU16Le(block + channels * 5 + ch * 2);
 		}
 		for (unsigned ch = 0; ch < channels; ++ch)
-			write16(out + (frames * channels + ch) * 2, (uint16_t)s2[ch]);
+			Aeron_WriteU16Le(out + (frames * channels + ch) * 2, (uint16_t)s2[ch]);
 		for (unsigned ch = 0; ch < channels; ++ch)
-			write16(out + ((frames + 1) * channels + ch) * 2, (uint16_t)s1[ch]);
+			Aeron_WriteU16Le(out + ((frames + 1) * channels + ch) * 2, (uint16_t)s1[ch]);
 		size_t block_frames = 2;
 		unsigned ch = 0;
 		for (size_t i = 7 * channels; i < left && block_frames < per_block; ++i) {
@@ -224,7 +211,7 @@ static uint8_t* decode_ms_adpcm(const uint8_t* fmt, uint32_t fmt_size, const uin
 				delta[ch] = adaptation[nibble] * delta[ch] / 256;
 				if (delta[ch] < 16)
 					delta[ch] = 16;
-				write16(out + ((frames + block_frames) * channels + ch) * 2, (uint16_t)sample);
+				Aeron_WriteU16Le(out + ((frames + block_frames) * channels + ch) * 2, (uint16_t)sample);
 				if (++ch == channels) {
 					ch = 0;
 					++block_frames;
@@ -234,8 +221,8 @@ static uint8_t* decode_ms_adpcm(const uint8_t* fmt, uint32_t fmt_size, const uin
 		frames += block_frames;
 	}
 	const size_t bytes = frames * channels * 2;
-	write32(wav + 4, (uint32_t)(36 + bytes));
-	write32(wav + 40, (uint32_t)bytes);
+	Aeron_WriteU32Le(wav + 4, (uint32_t)(36 + bytes));
+	Aeron_WriteU32Le(wav + 40, (uint32_t)bytes);
 	*out_size = 44 + bytes;
 	return wav;
 }
@@ -248,7 +235,7 @@ XwauWavResult XwauSoundBanks_ConvertWav(const uint8_t* data, size_t size, uint8_
 	const uint8_t* samples = NULL;
 	uint32_t fmt_size = 0, sample_bytes = 0;
 	for (size_t at = 12; at + 8 <= size;) {
-		const uint32_t chunk = read32(data + at + 4);
+		const uint32_t chunk = Aeron_ReadU32Le(data + at + 4);
 		const size_t left = size - at - 8;
 		if (memcmp(data + at, "fmt ", 4) == 0 && chunk <= left) {
 			fmt = data + at + 8;
@@ -263,11 +250,11 @@ XwauWavResult XwauSoundBanks_ConvertWav(const uint8_t* data, size_t size, uint8_
 	}
 	if (!fmt || fmt_size < 16 || !samples)
 		return XWAU_WAV_BAD;
-	unsigned tag = read16(fmt);
-	const unsigned channels = read16(fmt + 2);
-	const uint32_t rate = read32(fmt + 4);
-	const unsigned align = read16(fmt + 12);
-	const unsigned bits = read16(fmt + 14);
+	unsigned tag = Aeron_ReadU16Le(fmt);
+	const unsigned channels = Aeron_ReadU16Le(fmt + 2);
+	const uint32_t rate = Aeron_ReadU32Le(fmt + 4);
+	const unsigned align = Aeron_ReadU16Le(fmt + 12);
+	const unsigned bits = Aeron_ReadU16Le(fmt + 14);
 	if (channels == 0 || rate == 0)
 		return XWAU_WAV_BAD;
 	if (tag == 2) {
@@ -278,7 +265,7 @@ XwauWavResult XwauSoundBanks_ConvertWav(const uint8_t* data, size_t size, uint8_
 	if (extensible) {
 		if (fmt_size < 40)
 			return XWAU_WAV_BAD;
-		tag = read16(fmt + 24); /* the sub-format GUID starts with the format tag */
+		tag = Aeron_ReadU16Le(fmt + 24); /* the sub-format GUID starts with the format tag */
 	}
 	const bool is_float = tag == 3 && bits == 32;
 	if ((tag != 1 && !is_float) || (bits != 8 && bits != 16 && bits != 24 && bits != 32) ||
@@ -301,7 +288,7 @@ XwauWavResult XwauSoundBanks_ConvertWav(const uint8_t* data, size_t size, uint8_
 			++counts[ch % out_channels];
 		}
 		for (unsigned ch = 0; ch < out_channels; ++ch)
-			write16(wav + 44 + (frame * out_channels + ch) * 2, (uint16_t)(sums[ch] / counts[ch]));
+			Aeron_WriteU16Le(wav + 44 + (frame * out_channels + ch) * 2, (uint16_t)(sums[ch] / counts[ch]));
 	}
 	*out = wav;
 	return XWAU_WAV_CONVERTED;

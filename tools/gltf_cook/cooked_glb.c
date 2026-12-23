@@ -1,4 +1,5 @@
 #include "cooked_glb.h"
+#include "aeron/byte_order.h"
 
 #include "cgltf.h"
 
@@ -9,30 +10,20 @@
 
 enum { GLB_MAGIC = 0x46546C67u, GLB_JSON = 0x4E4F534Au, GLB_BIN = 0x004E4942u };
 
-static uint32_t read_u32(const uint8_t* in) {
-	return (uint32_t)in[0] | (uint32_t)in[1] << 8 | (uint32_t)in[2] << 16 | (uint32_t)in[3] << 24;
-}
-
-static void write_u32(uint8_t* out, uint32_t value) {
-	out[0] = (uint8_t)value;
-	out[1] = (uint8_t)(value >> 8);
-	out[2] = (uint8_t)(value >> 16);
-	out[3] = (uint8_t)(value >> 24);
-}
-
 bool glb_parse(const uint8_t* bytes, size_t size, Glb* glb) {
 	memset(glb, 0, sizeof *glb);
-	if (size < 20 || read_u32(bytes) != GLB_MAGIC || read_u32(bytes + 4) != 2 || read_u32(bytes + 8) != size)
+	if (size < 20 || Aeron_ReadU32Le(bytes) != GLB_MAGIC || Aeron_ReadU32Le(bytes + 4) != 2 ||
+		Aeron_ReadU32Le(bytes + 8) != size)
 		return false;
-	const size_t json_size = read_u32(bytes + 12);
-	if (read_u32(bytes + 16) != GLB_JSON || json_size > size - 20)
+	const size_t json_size = Aeron_ReadU32Le(bytes + 12);
+	if (Aeron_ReadU32Le(bytes + 16) != GLB_JSON || json_size > size - 20)
 		return false;
 	glb->json = cJSON_ParseWithLength((const char*)bytes + 20, json_size);
 	if (!cJSON_IsObject(glb->json))
 		return false;
 	size_t at = 20 + json_size;
-	if (at + 8 <= size && read_u32(bytes + at + 4) == GLB_BIN) {
-		const size_t bin_size = read_u32(bytes + at);
+	if (at + 8 <= size && Aeron_ReadU32Le(bytes + at + 4) == GLB_BIN) {
+		const size_t bin_size = Aeron_ReadU32Le(bytes + at);
 		if (bin_size > size - at - 8)
 			return false;
 		glb->bin = malloc(bin_size ? bin_size : 1);
@@ -120,18 +111,18 @@ bool glb_serialize(const Glb* glb, uint8_t** out, size_t* out_size) {
 		free(bytes);
 		return false;
 	}
-	write_u32(bytes, GLB_MAGIC);
-	write_u32(bytes + 4, 2);
-	write_u32(bytes + 8, (uint32_t)total);
-	write_u32(bytes + 12, (uint32_t)json_padded);
-	write_u32(bytes + 16, GLB_JSON);
+	Aeron_WriteU32Le(bytes, GLB_MAGIC);
+	Aeron_WriteU32Le(bytes + 4, 2);
+	Aeron_WriteU32Le(bytes + 8, (uint32_t)total);
+	Aeron_WriteU32Le(bytes + 12, (uint32_t)json_padded);
+	Aeron_WriteU32Le(bytes + 16, GLB_JSON);
 	memcpy(bytes + 20, json, json_size);
 	memset(bytes + 20 + json_size, ' ', json_padded - json_size);
 	free(json);
 	if (glb->bin) {
 		uint8_t* chunk = bytes + 20 + json_padded;
-		write_u32(chunk, (uint32_t)bin_padded);
-		write_u32(chunk + 4, GLB_BIN);
+		Aeron_WriteU32Le(chunk, (uint32_t)bin_padded);
+		Aeron_WriteU32Le(chunk + 4, GLB_BIN);
 		memcpy(chunk + 8, glb->bin, glb->bin_size);
 		memset(chunk + 8 + glb->bin_size, 0, bin_padded - glb->bin_size);
 	}

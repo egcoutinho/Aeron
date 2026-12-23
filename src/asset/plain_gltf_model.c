@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "aeron/byte_order.h"
 #include "aeron/image.h"
 #include "cJSON.h"
 #include "gltf_cook.h"
@@ -113,11 +114,6 @@ static bool fail(char* error, size_t error_size, const char* message) {
 	return false;
 }
 
-static uint32_t read_u32(const uint8_t* bytes) {
-	return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) |
-		   ((uint32_t)bytes[3] << 24);
-}
-
 static bool json_numbers(const cJSON* array, float* out, int count) {
 	if (!cJSON_IsArray(array) || cJSON_GetArraySize(array) != count)
 		return false;
@@ -206,16 +202,16 @@ bool Aeron_FlightModelBuildPlainGlb(const uint8_t* glb, size_t size, const char*
 	memset(out, 0, sizeof *out);
 	memset(nodes, 0, sizeof *nodes);
 	/* The GLB container: a header, the JSON chunk, then the binary chunk. */
-	if (size < 20 || read_u32(glb) != 0x46546c67u || read_u32(glb + 4) != 2)
+	if (size < 20 || Aeron_ReadU32Le(glb) != 0x46546c67u || Aeron_ReadU32Le(glb + 4) != 2)
 		return fail(error, error_size, "the file isn't a glTF 2.0 binary file");
-	const uint32_t json_size = read_u32(glb + 12);
-	if (read_u32(glb + 16) != 0x4e4f534au || (size_t)json_size > size - 20)
+	const uint32_t json_size = Aeron_ReadU32Le(glb + 12);
+	if (Aeron_ReadU32Le(glb + 16) != 0x4e4f534au || (size_t)json_size > size - 20)
 		return fail(error, error_size, "the file has no JSON part");
 	const uint8_t* bin = NULL;
 	size_t bin_size = 0;
 	const size_t bin_at = 20 + (size_t)json_size;
-	if (bin_at + 8 <= size && read_u32(glb + bin_at + 4) == 0x004e4942u) {
-		bin_size = read_u32(glb + bin_at);
+	if (bin_at + 8 <= size && Aeron_ReadU32Le(glb + bin_at + 4) == 0x004e4942u) {
+		bin_size = Aeron_ReadU32Le(glb + bin_at);
 		bin = glb + bin_at + 8;
 		if (bin_size > size - bin_at - 8)
 			return fail(error, error_size, "the file's binary part is cut short");

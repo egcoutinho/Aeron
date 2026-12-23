@@ -1,4 +1,5 @@
 #include "aeron/asset/bmp.h"
+#include "aeron/byte_order.h"
 #include "decode_internal.h"
 
 static int bmp_decode_rle8(const uint8_t* data, size_t size, uint8_t* indices, int width, int height,
@@ -59,20 +60,20 @@ bool AeronBmp_Decode(const void* data, size_t size, AeronIndexedFrame* out, Aero
 	if (!bytes || !out || size < 54 || size > AERON_DECODE_MAX_ENTRY_SIZE || bytes[0] != 'B' ||
 		bytes[1] != 'M')
 		return decode_error(error, 110, "invalid BMP input");
-	uint32_t pixel_offset = decode_u32(bytes + 10);
-	uint32_t dib_size = decode_u32(bytes + 14);
+	uint32_t pixel_offset = Aeron_ReadU32Le(bytes + 10);
+	uint32_t dib_size = Aeron_ReadU32Le(bytes + 14);
 	if (dib_size < 40 || dib_size > size - 14u)
 		return decode_error(error, 110, "unsupported BMP header");
-	int width = decode_i32(bytes + 18);
-	int signed_height = decode_i32(bytes + 22);
-	uint16_t planes = decode_u16(bytes + 26);
-	uint16_t bpp = decode_u16(bytes + 28);
-	uint32_t compression = decode_u32(bytes + 30);
+	int width = Aeron_ReadI32Le(bytes + 18);
+	int signed_height = Aeron_ReadI32Le(bytes + 22);
+	uint16_t planes = Aeron_ReadU16Le(bytes + 26);
+	uint16_t bpp = Aeron_ReadU16Le(bytes + 28);
+	uint32_t compression = Aeron_ReadU32Le(bytes + 30);
 	if (width <= 0 || width > 4096 || signed_height == 0 || signed_height < -4096 || signed_height > 4096 ||
 		planes != 1 || (compression != 0 && !(compression == 1 && bpp == 8)) || (bpp != 4 && bpp != 8))
 		return decode_error(error, 110, "unsupported BMP layout");
 	int height = signed_height < 0 ? -signed_height : signed_height;
-	uint32_t color_count = decode_u32(bytes + 46);
+	uint32_t color_count = Aeron_ReadU32Le(bytes + 46);
 	if (!color_count)
 		color_count = 1u << bpp;
 	if (color_count > 256 || color_count * 4u > size - 14u - dib_size || pixel_offset > size ||

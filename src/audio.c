@@ -1,3 +1,4 @@
+#include "aeron/byte_order.h"
 #include "internal.h"
 
 #include "audio_debug.h"
@@ -1261,13 +1262,6 @@ static void Aeron_AudioRecordChunk(const float* stage, int frames, int channels)
 	SDL_UnlockMutex(g_record.lock);
 }
 
-static void Aeron_AudioRecordPut32(uint8_t* out, uint32_t value) {
-	out[0] = (uint8_t)value;
-	out[1] = (uint8_t)(value >> 8);
-	out[2] = (uint8_t)(value >> 16);
-	out[3] = (uint8_t)(value >> 24);
-}
-
 /* A WAVE_FORMAT_EXTENSIBLE header for 32-bit float samples at the mixer's
  * rate, with a fact chunk, for `frames` frames: 80 bytes. */
 static void Aeron_AudioRecordHeader(uint8_t header[80], int channels, uint64_t frames) {
@@ -1282,25 +1276,25 @@ static void Aeron_AudioRecordHeader(uint8_t header[80], int channels, uint64_t f
 
 	memset(header, 0, 80);
 	memcpy(header, "RIFF", 4);
-	Aeron_AudioRecordPut32(header + 4, 72u + data);
+	Aeron_WriteU32Le(header + 4, 72u + data);
 	memcpy(header + 8, "WAVEfmt ", 8);
-	Aeron_AudioRecordPut32(header + 16, 40);
+	Aeron_WriteU32Le(header + 16, 40);
 	header[20] = 0xFE; /* WAVE_FORMAT_EXTENSIBLE */
 	header[21] = 0xFF;
 	header[22] = (uint8_t)channels;
-	Aeron_AudioRecordPut32(header + 24, AERON_AUDIO_DEVICE_RATE);
-	Aeron_AudioRecordPut32(header + 28, AERON_AUDIO_DEVICE_RATE * block);
+	Aeron_WriteU32Le(header + 24, AERON_AUDIO_DEVICE_RATE);
+	Aeron_WriteU32Le(header + 28, AERON_AUDIO_DEVICE_RATE * block);
 	header[32] = (uint8_t)block;
 	header[34] = 32; /* bits per sample */
 	header[36] = 22; /* the size of the extension */
 	header[38] = 32; /* valid bits */
-	Aeron_AudioRecordPut32(header + 40, mask);
+	Aeron_WriteU32Le(header + 40, mask);
 	memcpy(header + 44, float_guid, 16);
 	memcpy(header + 60, "fact", 4);
-	Aeron_AudioRecordPut32(header + 64, 4);
-	Aeron_AudioRecordPut32(header + 68, (uint32_t)(frames > 0xFFFFFFFFu ? 0xFFFFFFFFu : frames));
+	Aeron_WriteU32Le(header + 64, 4);
+	Aeron_WriteU32Le(header + 68, (uint32_t)(frames > 0xFFFFFFFFu ? 0xFFFFFFFFu : frames));
 	memcpy(header + 72, "data", 4);
-	Aeron_AudioRecordPut32(header + 76, data);
+	Aeron_WriteU32Le(header + 76, data);
 }
 
 void Aeron_AudioRecordFlush(void) {

@@ -1,4 +1,5 @@
 #include "light_pack.h"
+#include "aeron/byte_order.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,24 +9,6 @@
 #include "xxhash.h"
 
 #define PART_ENTRY_SIZE 16u
-
-static void put_u32(uint8_t* p, uint32_t value) {
-	p[0] = (uint8_t)value;
-	p[1] = (uint8_t)(value >> 8);
-	p[2] = (uint8_t)(value >> 16);
-	p[3] = (uint8_t)(value >> 24);
-}
-
-static void put_u64(uint8_t* p, uint64_t value) {
-	put_u32(p, (uint32_t)value);
-	put_u32(p + 4, (uint32_t)(value >> 32));
-}
-
-static uint32_t get_u32(const uint8_t* p) {
-	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
-static uint64_t get_u64(const uint8_t* p) { return (uint64_t)get_u32(p) | (uint64_t)get_u32(p + 4) << 32; }
 
 static size_t padded(size_t size) { return (size + 3u) & ~(size_t)3u; }
 
@@ -57,8 +40,8 @@ bool light_pack_write(const uint64_t key[2], uint32_t flags, const LightPackPart
 	uint8_t* entry = bytes + LIGHT_PACK_HEADER_SIZE;
 	uint8_t* data = entry + (size_t)part_count * PART_ENTRY_SIZE;
 	for (uint32_t i = 0; i < part_count; ++i, entry += PART_ENTRY_SIZE) {
-		put_u32(entry, parts[i].id);
-		put_u64(entry + 8, parts[i].size);
+		Aeron_WriteU32Le(entry, parts[i].id);
+		Aeron_WriteU64Le(entry + 8, parts[i].size);
 		if (parts[i].size)
 			memcpy(data, parts[i].bytes, parts[i].size);
 		data += padded(parts[i].size);
@@ -66,13 +49,13 @@ bool light_pack_write(const uint64_t key[2], uint32_t flags, const LightPackPart
 	const XXH128_hash_t checksum =
 		XXH3_128bits(bytes + LIGHT_PACK_HEADER_SIZE, size - LIGHT_PACK_HEADER_SIZE);
 	memcpy(bytes, LIGHT_PACK_MAGIC, 4);
-	put_u32(bytes + 4, LIGHT_PACK_VERSION);
-	put_u32(bytes + 8, flags);
-	put_u32(bytes + 12, part_count);
-	put_u64(bytes + 16, key[0]);
-	put_u64(bytes + 24, key[1]);
-	put_u64(bytes + 32, checksum.low64);
-	put_u64(bytes + 40, checksum.high64);
+	Aeron_WriteU32Le(bytes + 4, LIGHT_PACK_VERSION);
+	Aeron_WriteU32Le(bytes + 8, flags);
+	Aeron_WriteU32Le(bytes + 12, part_count);
+	Aeron_WriteU64Le(bytes + 16, key[0]);
+	Aeron_WriteU64Le(bytes + 24, key[1]);
+	Aeron_WriteU64Le(bytes + 32, checksum.low64);
+	Aeron_WriteU64Le(bytes + 40, checksum.high64);
 	*out = bytes;
 	*out_size = size;
 	return true;
@@ -85,15 +68,15 @@ bool light_pack_read(const uint8_t* bytes, size_t size, const uint64_t* key, Lig
 		snprintf(error, error_size, "the file isn't a light pack");
 		return false;
 	}
-	if (get_u32(bytes + 4) != LIGHT_PACK_VERSION) {
+	if (Aeron_ReadU32Le(bytes + 4) != LIGHT_PACK_VERSION) {
 		snprintf(error, error_size, "the pack has version %u, and this program reads version %u",
-				 get_u32(bytes + 4), LIGHT_PACK_VERSION);
+				 Aeron_ReadU32Le(bytes + 4), LIGHT_PACK_VERSION);
 		return false;
 	}
-	pack->flags = get_u32(bytes + 8);
-	pack->part_count = get_u32(bytes + 12);
-	pack->key[0] = get_u64(bytes + 16);
-	pack->key[1] = get_u64(bytes + 24);
+	pack->flags = Aeron_ReadU32Le(bytes + 8);
+	pack->part_count = Aeron_ReadU32Le(bytes + 12);
+	pack->key[0] = Aeron_ReadU64Le(bytes + 16);
+	pack->key[1] = Aeron_ReadU64Le(bytes + 24);
 	if (key && (pack->key[0] != key[0] || pack->key[1] != key[1])) {
 		snprintf(error, error_size, "the pack has the key %016llx%016llx, not %016llx%016llx",
 				 (unsigned long long)pack->key[1], (unsigned long long)pack->key[0],
@@ -104,7 +87,7 @@ bool light_pack_read(const uint8_t* bytes, size_t size, const uint64_t* key, Lig
 	 * gets this message whatever was damaged in it. */
 	const XXH128_hash_t checksum =
 		XXH3_128bits(bytes + LIGHT_PACK_HEADER_SIZE, size - LIGHT_PACK_HEADER_SIZE);
-	if (get_u64(bytes + 32) != checksum.low64 || get_u64(bytes + 40) != checksum.high64) {
+	if (Aeron_ReadU64Le(bytes + 32) != checksum.low64 || Aeron_ReadU64Le(bytes + 40) != checksum.high64) {
 		snprintf(error, error_size, "the pack is damaged: its checksum doesn't match its bytes");
 		return false;
 	}
@@ -116,13 +99,13 @@ bool light_pack_read(const uint8_t* bytes, size_t size, const uint64_t* key, Lig
 	const uint8_t* entry = bytes + LIGHT_PACK_HEADER_SIZE;
 	size_t offset = LIGHT_PACK_HEADER_SIZE + table;
 	for (uint32_t i = 0; i < pack->part_count; ++i, entry += PART_ENTRY_SIZE) {
-		const uint64_t part_size = get_u64(entry + 8);
+		const uint64_t part_size = Aeron_ReadU64Le(entry + 8);
 		/* The first test keeps padded() from overflowing. */
 		if (part_size > size || padded((size_t)part_size) > size - offset) {
 			snprintf(error, error_size, "the pack's part %u doesn't fit in the file", i);
 			return false;
 		}
-		pack->parts[i] = (LightPackPart) { get_u32(entry), bytes + offset, (size_t)part_size };
+		pack->parts[i] = (LightPackPart) { Aeron_ReadU32Le(entry), bytes + offset, (size_t)part_size };
 		offset += padded((size_t)part_size);
 	}
 	if (offset != size) {

@@ -1,6 +1,7 @@
 /* AeronFontAtlas — TFNT metrics plus PNG, KTX2, or runtime RGBA pixels. */
 
 #include "aeron/scene/font_atlas.h"
+#include "aeron/byte_order.h"
 
 #include "aeron/log.h"
 #include "aeron/scene/image_cache.h"
@@ -24,12 +25,6 @@ typedef struct FontMetrics {
 	uint16_t cell_w, cell_h, baseline;
 	AeronFontGlyph* glyphs;
 } FontMetrics;
-
-static uint32_t rd_u32le(const uint8_t* p) {
-	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static uint16_t rd_u16le(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 
 static int font_atlas_is_empty(const AeronFontAtlas* out) {
 	return out && !out->loaded && !out->texture && !out->glyphs;
@@ -66,22 +61,22 @@ static void font_atlas_assign(AeronFontAtlas* out, AeronTexture* texture, FontMe
 
 static int font_metrics_parse(const uint8_t* fnt, size_t size, const char* label, FontMetrics* out) {
 	memset(out, 0, sizeof *out);
-	if (!fnt || size < 24 || rd_u32le(fnt) != AERON_FNT_MAGIC) {
+	if (!fnt || size < 24 || Aeron_ReadU32Le(fnt) != AERON_FNT_MAGIC) {
 		Aeron_LogError("aeron.scene", "font: '%s' bad magic / truncated", label);
 		return 0;
 	}
-	const uint16_t version = rd_u16le(fnt + 4);
+	const uint16_t version = Aeron_ReadU16Le(fnt + 4);
 	if (version != 2) {
 		Aeron_LogError("aeron.scene", "font: '%s' unsupported version %u", label, version);
 		return 0;
 	}
-	out->first_char = rd_u16le(fnt + 6);
-	out->glyph_count = rd_u16le(fnt + 8);
-	out->atlas_w = rd_u16le(fnt + 10);
-	out->atlas_h = rd_u16le(fnt + 12);
-	out->cell_w = rd_u16le(fnt + 14);
-	out->cell_h = rd_u16le(fnt + 16);
-	out->baseline = rd_u16le(fnt + 18);
+	out->first_char = Aeron_ReadU16Le(fnt + 6);
+	out->glyph_count = Aeron_ReadU16Le(fnt + 8);
+	out->atlas_w = Aeron_ReadU16Le(fnt + 10);
+	out->atlas_h = Aeron_ReadU16Le(fnt + 12);
+	out->cell_w = Aeron_ReadU16Le(fnt + 14);
+	out->cell_h = Aeron_ReadU16Le(fnt + 16);
+	out->baseline = Aeron_ReadU16Le(fnt + 18);
 	if (!out->glyph_count || size != 24u + (size_t)out->glyph_count * 10u) {
 		Aeron_LogError("aeron.scene", "font: '%s' invalid record length", label);
 		return 0;
@@ -92,11 +87,11 @@ static int font_metrics_parse(const uint8_t* fnt, size_t size, const char* label
 	for (uint16_t index = 0; index < out->glyph_count; ++index) {
 		const uint8_t* record = fnt + 24u + (size_t)index * 10u;
 		out->glyphs[index] = (AeronFontGlyph) {
-			.atlas_x = rd_u16le(record),
-			.atlas_y = rd_u16le(record + 2),
-			.atlas_w = rd_u16le(record + 4),
-			.atlas_h = rd_u16le(record + 6),
-			.advance = rd_u16le(record + 8),
+			.atlas_x = Aeron_ReadU16Le(record),
+			.atlas_y = Aeron_ReadU16Le(record + 2),
+			.atlas_w = Aeron_ReadU16Le(record + 4),
+			.atlas_h = Aeron_ReadU16Le(record + 6),
+			.advance = Aeron_ReadU16Le(record + 8),
 		};
 	}
 	if (!font_metrics_valid(out)) {

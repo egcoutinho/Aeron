@@ -1,4 +1,5 @@
 #include "xwau_objects.h"
+#include "aeron/byte_order.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -31,12 +32,6 @@ static const int g_beamTestTypes[] = { 1, 2, 3, 4, 5, 14 };
 /* The stock placeholders that load the X-wing's row, which mods can fill
    with new craft, as TFTC does. */
 static const int g_placeholders[] = { 103, 104, 108, 109, 112, 113, 114 };
-
-static uint32_t read_u32(const uint8_t* p) {
-	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
-static uint16_t read_u16(const uint8_t* p) { return (uint16_t)(p[0] | p[1] << 8); }
 
 static bool valid_record(int record) { return record >= 0 && record < RECORD_COUNT; }
 
@@ -250,7 +245,7 @@ static void write_turrets(FILE* f, const XwauNames* names, int object_type, cons
 }
 
 static int16_t record_i16(const uint8_t* record, unsigned offset) {
-	return (int16_t)read_u16(record + offset);
+	return (int16_t)Aeron_ReadU16Le(record + offset);
 }
 
 static bool eye_differs(const uint8_t* a, const uint8_t* b) { return memcmp(a + EYE_Y, b + EYE_Y, 6) != 0; }
@@ -804,7 +799,7 @@ static void write_craft_record(FILE* f, const char* path, const XwauNames* names
 	if (mesh_attach_differs(stock, mod)) {
 		fputs("  mesh_attach: [", f);
 		for (unsigned i = 0; i < MESH_ATTACH_COUNT; ++i)
-			fprintf(f, "%s%d", i ? ", " : "", (int32_t)read_u32(mod + MESH_ATTACH + 4 * i));
+			fprintf(f, "%s%d", i ? ", " : "", (int32_t)Aeron_ReadU32Le(mod + MESH_ATTACH + 4 * i));
 		fputs("]\n", f);
 	}
 }

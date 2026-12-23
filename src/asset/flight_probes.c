@@ -6,6 +6,7 @@
  */
 
 #include "flight_probes.h"
+#include "aeron/byte_order.h"
 
 #include "cJSON.h"
 #include "cgltf.h"
@@ -247,22 +248,18 @@ typedef struct Ktx2Header {
 	uint32_t format, width, height, depth, layers, faces, levels;
 } Ktx2Header;
 
-static uint32_t read_u32(const uint8_t* bytes) {
-	return (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 | (uint32_t)bytes[2] << 16 | (uint32_t)bytes[3] << 24;
-}
-
 static bool ktx2_header(const uint8_t* bytes, size_t size, Ktx2Header* out) {
 	static const uint8_t identifier[12] = { 0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32,
 											0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A };
 	if (!bytes || size < KTX2_HEADER_SIZE || memcmp(bytes, identifier, sizeof identifier) != 0)
 		return false;
-	out->format = read_u32(bytes + 12);
-	out->width = read_u32(bytes + 20);
-	out->height = read_u32(bytes + 24);
-	out->depth = read_u32(bytes + 28);
-	out->layers = read_u32(bytes + 32);
-	out->faces = read_u32(bytes + 36);
-	out->levels = read_u32(bytes + 40);
+	out->format = Aeron_ReadU32Le(bytes + 12);
+	out->width = Aeron_ReadU32Le(bytes + 20);
+	out->height = Aeron_ReadU32Le(bytes + 24);
+	out->depth = Aeron_ReadU32Le(bytes + 28);
+	out->layers = Aeron_ReadU32Le(bytes + 32);
+	out->faces = Aeron_ReadU32Le(bytes + 36);
+	out->levels = Aeron_ReadU32Le(bytes + 40);
 	return true;
 }
 

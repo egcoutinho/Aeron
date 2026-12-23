@@ -6,6 +6,7 @@
  */
 
 #include "font_atlas_load.h"
+#include "aeron/byte_order.h"
 #include "font_atlas.h"
 #include "png_read.h"
 
@@ -55,12 +56,6 @@ static uint8_t* read_file(const char* path, size_t* out_size) {
 	return buf;
 }
 
-static uint16_t rd_u16le(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
-
-static uint32_t rd_u32le(const uint8_t* p) {
-	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 bool font_atlas_load(const char* basename, FontAtlasResult* r, char* err, size_t err_size) {
 	if (!basename || !r) {
 		set_err(err, err_size, "null arg");
@@ -76,25 +71,25 @@ bool font_atlas_load(const char* basename, FontAtlasResult* r, char* err, size_t
 		set_err(err, err_size, "open failed: %s", path);
 		return false;
 	}
-	if (fnt_size < 24 || rd_u32le(fnt) != FNT_MAGIC) {
+	if (fnt_size < 24 || Aeron_ReadU32Le(fnt) != FNT_MAGIC) {
 		set_err(err, err_size, "%s: bad magic / truncated", path);
 		free(fnt);
 		return false;
 	}
-	uint16_t version = rd_u16le(fnt + 4);
+	uint16_t version = Aeron_ReadU16Le(fnt + 4);
 	if (version != 2) {
 		set_err(err, err_size, "%s: unsupported version %u", path, version);
 		free(fnt);
 		return false;
 	}
 
-	int first = rd_u16le(fnt + 6);
-	int count = rd_u16le(fnt + 8);
-	int atlas_w = rd_u16le(fnt + 10);
-	int atlas_h = rd_u16le(fnt + 12);
-	int cell_w = rd_u16le(fnt + 14);
-	int cell_h = rd_u16le(fnt + 16);
-	int baseline = rd_u16le(fnt + 18);
+	int first = Aeron_ReadU16Le(fnt + 6);
+	int count = Aeron_ReadU16Le(fnt + 8);
+	int atlas_w = Aeron_ReadU16Le(fnt + 10);
+	int atlas_h = Aeron_ReadU16Le(fnt + 12);
+	int cell_w = Aeron_ReadU16Le(fnt + 14);
+	int cell_h = Aeron_ReadU16Le(fnt + 16);
+	int baseline = Aeron_ReadU16Le(fnt + 18);
 
 	if (fnt_size < (size_t)24 + (size_t)count * 10) {
 		set_err(err, err_size, "%s: records truncated", path);
@@ -111,11 +106,11 @@ bool font_atlas_load(const char* basename, FontAtlasResult* r, char* err, size_t
 	int max_advance = 0;
 	for (int i = 0; i < count; i++) {
 		const uint8_t* rec = recs + (size_t)i * 10;
-		glyphs[i].atlas_x = rd_u16le(rec + 0);
-		glyphs[i].atlas_y = rd_u16le(rec + 2);
-		glyphs[i].atlas_w = rd_u16le(rec + 4);
-		glyphs[i].atlas_h = rd_u16le(rec + 6);
-		glyphs[i].advance = rd_u16le(rec + 8);
+		glyphs[i].atlas_x = Aeron_ReadU16Le(rec + 0);
+		glyphs[i].atlas_y = Aeron_ReadU16Le(rec + 2);
+		glyphs[i].atlas_w = Aeron_ReadU16Le(rec + 4);
+		glyphs[i].atlas_h = Aeron_ReadU16Le(rec + 6);
+		glyphs[i].advance = Aeron_ReadU16Le(rec + 8);
 		if (glyphs[i].advance > max_advance)
 			max_advance = glyphs[i].advance;
 	}

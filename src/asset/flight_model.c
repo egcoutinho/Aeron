@@ -1,5 +1,6 @@
 #include "aeron/asset/flight_model.h"
 #include "aeron/asset/flight_names.h"
+#include "aeron/byte_order.h"
 
 #include "flight_probes.h"
 
@@ -1536,12 +1537,8 @@ static void build_model_emissive_light(const cgltf_data* data, AeronFlightModel*
 	cJSON_Delete(extension);
 }
 
-static uint32_t lod_read_u32(const uint8_t* p) {
-	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
 static float lod_read_float(const uint8_t* p) {
-	const uint32_t bits = lod_read_u32(p);
+	const uint32_t bits = Aeron_ReadU32Le(p);
 	float value;
 	memcpy(&value, &bits, sizeof value);
 	return value;
@@ -1558,15 +1555,15 @@ static bool load_lod_data(AeronFlightModel* model, char* detail, size_t detail_s
 	AeronGltfModel* render = &model->render;
 	const uint8_t* p = model->lod_data;
 	const size_t size = model->lod_data_size;
-	if (size < 16 || memcmp(p, "ALOD", 4) != 0 || lod_read_u32(p + 4) != 1) {
+	if (size < 16 || memcmp(p, "ALOD", 4) != 0 || Aeron_ReadU32Le(p + 4) != 1) {
 		snprintf(detail, detail_size, "not version 1 level data");
 		return false;
 	}
-	const uint32_t levels = lod_read_u32(p + 8);
-	if (levels == 0 || levels > AERON_GLTF_MAX_LODS || lod_read_u32(p + 12) != render->vertex_count ||
+	const uint32_t levels = Aeron_ReadU32Le(p + 8);
+	if (levels == 0 || levels > AERON_GLTF_MAX_LODS || Aeron_ReadU32Le(p + 12) != render->vertex_count ||
 		size < 16 + (size_t)levels * 36) {
 		snprintf(detail, detail_size, "%u levels over %u vertices, for a model of %u vertices", levels,
-				 lod_read_u32(p + 12), render->vertex_count);
+				 Aeron_ReadU32Le(p + 12), render->vertex_count);
 		return false;
 	}
 	/* The level indices point into the merged arrays that the loader
@@ -1583,15 +1580,15 @@ static bool load_lod_data(AeronFlightModel* model, char* detail, size_t detail_s
 	for (uint32_t l = 0; l < levels; l++) {
 		const uint8_t* h = p + 16 + (size_t)l * 36;
 		lods[l].error = lod_read_float(h);
-		lods[l].index_count = lod_read_u32(h + 4);
+		lods[l].index_count = Aeron_ReadU32Le(h + 4);
 		lods[l].index_offset = (uint32_t)total_indices;
 		uint64_t ranges = 0;
 		for (int k = 0; k < 6; k++) {
-			lods[l].ranges[k] = lod_read_u32(h + 8 + 4 * (size_t)k);
+			lods[l].ranges[k] = Aeron_ReadU32Le(h + 8 + 4 * (size_t)k);
 			if (k % 2 == 0)
 				ranges += lods[l].ranges[k];
 		}
-		added[l] = lod_read_u32(h + 32);
+		added[l] = Aeron_ReadU32Le(h + 32);
 		lods[l].added_vertex_count = added[l];
 		if (!(lods[l].error >= 0.0f) || !isfinite(lods[l].error) || lods[l].index_count % 3 != 0 ||
 			ranges != lods[l].index_count || lods[l].ranges[1] > lods[l].ranges[0] ||
@@ -1625,7 +1622,7 @@ static bool load_lod_data(AeronFlightModel* model, char* detail, size_t detail_s
 		 * and including its own. */
 		const uint32_t limit = next + added[l];
 		for (uint32_t i = 0; i < lods[l].index_count; i++, q += 4) {
-			indices[lods[l].index_offset + i] = lod_read_u32(q);
+			indices[lods[l].index_offset + i] = Aeron_ReadU32Le(q);
 			if (indices[lods[l].index_offset + i] >= limit) {
 				free(indices);
 				snprintf(detail, detail_size, "level %u indexes past its vertices", l + 1);
@@ -1633,8 +1630,8 @@ static bool load_lod_data(AeronFlightModel* model, char* detail, size_t detail_s
 			}
 		}
 		for (uint32_t a = 0; a < added[l]; a++, q += LOD_ADDED_VERTEX_SIZE) {
-			const uint32_t source = lod_read_u32(q);
-			const uint32_t prim = lod_read_u32(q + 4);
+			const uint32_t source = Aeron_ReadU32Le(q);
+			const uint32_t prim = Aeron_ReadU32Le(q + 4);
 			if (source >= render->vertex_count || prim >= render->total_prim_count) {
 				free(indices);
 				snprintf(detail, detail_size, "level %u adds an invalid vertex", l + 1);

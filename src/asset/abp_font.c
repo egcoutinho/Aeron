@@ -1,4 +1,5 @@
 #include "aeron/asset/abp_font.h"
+#include "aeron/byte_order.h"
 #include "decode_internal.h"
 #include <math.h>
 
@@ -18,7 +19,7 @@ static int decode_glyph(const uint8_t* data, const uint8_t* end, int width, int 
 	for (int y = 0; y < height; y++) {
 		if ((size_t)(end - row) < 4)
 			return 0;
-		uint32_t row_size = decode_u32(row);
+		uint32_t row_size = Aeron_ReadU32Le(row);
 		if (row_size <= 4 || row_size > (uint32_t)(end - row))
 			return 0;
 		const uint8_t* p = row + 4;
@@ -58,7 +59,7 @@ bool AeronAbpFont_Decode(const void* data, size_t size, AeronDecodedFont* out, A
 		memset(out, 0, sizeof *out);
 	if (!bytes || !out || size < ABP_HEADER_SIZE || size > AERON_DECODE_MAX_ENTRY_SIZE)
 		return decode_error(error, 100, "invalid ABP input");
-	uint32_t blob_size = decode_u32(bytes);
+	uint32_t blob_size = Aeron_ReadU32Le(bytes);
 	if (blob_size > size - ABP_HEADER_SIZE)
 		return decode_error(error, 100, "truncated ABP glyph data");
 	int cell_width = 1;
@@ -89,7 +90,7 @@ bool AeronAbpFont_Decode(const void* data, size_t size, AeronDecodedFont* out, A
 	for (int glyph = 0; glyph < 256; glyph++) {
 		int width = bytes[0x504 + glyph];
 		int height = bytes[0x404 + glyph];
-		uint32_t offset = decode_u32(bytes + 4 + 4 * glyph);
+		uint32_t offset = Aeron_ReadU32Le(bytes + 4 + 4 * glyph);
 		AeronDecodedGlyph* metric = &out->glyphs[glyph];
 		metric->x = (uint16_t)((glyph % 16) * stride_width + FONT_GUTTER);
 		metric->y = (uint16_t)((glyph / 16) * stride_height + FONT_GUTTER);

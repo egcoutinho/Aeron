@@ -1,15 +1,16 @@
+#include "aeron/byte_order.h"
 #include "dplay_internal.h"
 
 static void DpEncodeRoster(DpWireSnapshot* data) {
 	memset(data, 0, sizeof(*data));
-	DpWrite32(data->maximum, g_dp.maximum);
-	DpWrite32(data->host, g_dp.host_id);
+	Aeron_WriteU32Le(data->maximum, g_dp.maximum);
+	Aeron_WriteU32Le(data->host, g_dp.host_id);
 	for (int i = 0; i < DP_GROUPS; ++i)
-		DpWrite32(data->groups[i], g_dp.groups[i]);
+		Aeron_WriteU32Le(data->groups[i], g_dp.groups[i]);
 	for (int i = 0; i < DP_PEERS; ++i) {
 		const DpPeer* peer = &g_dp.peers[i];
 		DpWirePeer* row = &data->peers[i];
-		DpWrite32(row->player, peer->id);
+		Aeron_WriteU32Le(row->player, peer->id);
 		row->active = (uint8_t)peer->active;
 		row->groups = (uint8_t)peer->groups;
 		memcpy(row->short_name, peer->short_name, sizeof(row->short_name));
@@ -47,10 +48,10 @@ static int DpInstallRoster(const DpWireSnapshot* data) {
 	int has_host = 0, has_local = 0;
 	unsigned events = 0;
 	uint64_t now = DpNow();
-	if (DpRead32(data->maximum) != g_dp.maximum || DpRead32(data->host) != g_dp.host_id)
+	if (Aeron_ReadU32Le(data->maximum) != g_dp.maximum || Aeron_ReadU32Le(data->host) != g_dp.host_id)
 		return 0;
 	for (int i = 0; i < DP_GROUPS; ++i) {
-		groups[i] = DpRead32(data->groups[i]);
+		groups[i] = Aeron_ReadU32Le(data->groups[i]);
 		if (!groups[i])
 			continue;
 		for (int j = 0; j < i; ++j)
@@ -62,10 +63,10 @@ static int DpInstallRoster(const DpWireSnapshot* data) {
 		const DpWirePeer* row = &data->peers[i];
 		DpPeer* peer = &peers[i];
 		int old;
-		peer->id = DpRead32(row->player);
+		peer->id = Aeron_ReadU32Le(row->player);
 		peer->active = row->active;
 		peer->groups = row->groups;
-		if (DpRead32(row->reserved) || peer->active > 1 || (peer->groups & ~group_mask) ||
+		if (Aeron_ReadU32Le(row->reserved) || peer->active > 1 || (peer->groups & ~group_mask) ||
 			!memchr(row->short_name, 0, sizeof(row->short_name)) ||
 			!memchr(row->long_name, 0, sizeof(row->long_name)))
 			return 0;
@@ -150,7 +151,7 @@ static void DpReceiveSnapshot(DpLink link, uint32_t version, const uint8_t* data
 	const DpWireFragment* fragment = (const DpWireFragment*)data;
 	if (size < DP_FRAGMENT_HEADER || link != g_dp.host_link || g_dp.host)
 		return;
-	index = DpRead32(fragment->index);
+	index = Aeron_ReadU32Le(fragment->index);
 	offset = index * DP_FRAGMENT;
 	if (index >= DP_FRAGMENT_COUNT)
 		return;
@@ -160,7 +161,7 @@ static void DpReceiveSnapshot(DpLink link, uint32_t version, const uint8_t* data
 	if (size != DP_FRAGMENT_HEADER + expected)
 		return;
 	if (version <= g_dp.version) {
-		DpWrite32(ack.revision, version);
+		Aeron_WriteU32Le(ack.revision, version);
 		DpSend(link, DP_ACK, version, g_dp.local_id, g_dp.host_id, &ack, sizeof(ack));
 		return;
 	}
@@ -174,7 +175,7 @@ static void DpReceiveSnapshot(DpLink link, uint32_t version, const uint8_t* data
 	g_dp.assembly_mask |= 1u << index;
 	if (g_dp.assembly_mask == DP_FRAGMENT_COMPLETE_MASK && DpInstallRoster(&g_dp.assembly)) {
 		g_dp.version = version;
-		DpWrite32(ack.revision, version);
+		Aeron_WriteU32Le(ack.revision, version);
 		DpSend(link, DP_ACK, version, g_dp.local_id, g_dp.host_id, &ack, sizeof(ack));
 	}
 }
@@ -249,8 +250,8 @@ HRESULT DpLocalControl(unsigned kind, DPID id, DPID group, const DPNAME* name, D
 
 static void DpReply(DpPeer* peer, uint32_t request) {
 	DpWireResult data;
-	DpWrite32(data.result, (uint32_t)peer->result);
-	DpWrite32(data.player, peer->result_id);
+	Aeron_WriteU32Le(data.result, (uint32_t)peer->result);
+	Aeron_WriteU32Le(data.player, peer->result_id);
 	DpSend(peer->link, DP_RESULT, request, g_dp.local_id, peer->id, &data, sizeof(data));
 }
 
@@ -262,7 +263,7 @@ static void DpRemoteControl(DpLink link, uint32_t request, DPID from, const uint
 	DPNAME name = { 0 };
 	const DpWireControl* control = (const DpWireControl*)data;
 	if (!g_dp.host || g_dp.closing || peer < 0 || size != sizeof(*control) || link != g_dp.peers[peer].link ||
-		DpRead32(control->reserved))
+		Aeron_ReadU32Le(control->reserved))
 		return;
 	if (request == g_dp.peers[peer].request) {
 		DpReply(&g_dp.peers[peer], request);
@@ -270,9 +271,9 @@ static void DpRemoteControl(DpLink link, uint32_t request, DPID from, const uint
 	}
 	if (request < g_dp.peers[peer].request)
 		return;
-	kind = DpRead32(control->operation);
+	kind = Aeron_ReadU32Le(control->operation);
 	/* Only the introducer changes groups or another participant's identity. */
-	if ((kind != DP_CREATE_PLAYER && kind != DP_RENAME_PLAYER) || DpRead32(control->player) != from ||
+	if ((kind != DP_CREATE_PLAYER && kind != DP_RENAME_PLAYER) || Aeron_ReadU32Le(control->player) != from ||
 		!memchr(control->short_name, 0, sizeof(control->short_name)) ||
 		!memchr(control->long_name, 0, sizeof(control->long_name)))
 		return;
@@ -296,7 +297,7 @@ void DpHandleControl(DpLink link, unsigned kind, uint32_t request, DPID from, DP
 	} else if (kind == DP_CONTROL)
 		DpRemoteControl(link, request, from, data, size);
 	else if (kind == DP_ACK && g_dp.host && size == sizeof(DpWireAck) &&
-			 DpRead32(((const DpWireAck*)data)->revision) == request) {
+			 Aeron_ReadU32Le(((const DpWireAck*)data)->revision) == request) {
 		int peer = DpFindPeer(from);
 		if (peer < 0)
 			return;
@@ -310,8 +311,8 @@ void DpHandleControl(DpLink link, unsigned kind, uint32_t request, DPID from, DP
 	} else if (kind == DP_RESULT && !g_dp.host && from == g_dp.host_id && size == sizeof(DpWireResult) &&
 			   request == g_dp.operation.request && g_dp.operation.kind) {
 		const DpWireResult* reply = (const DpWireResult*)data;
-		g_dp.operation.result = (HRESULT)DpRead32(reply->result);
-		g_dp.operation.id = DpRead32(reply->player);
+		g_dp.operation.result = (HRESULT)Aeron_ReadU32Le(reply->result);
+		g_dp.operation.id = Aeron_ReadU32Le(reply->player);
 	} else if (kind == DP_LEAVE && !size) {
 		if (g_dp.host) {
 			DpWireResult reply = { 0 };
@@ -354,7 +355,7 @@ void DpServiceControl(void) {
 				unsigned offset = tx->cursor[peer] * DP_FRAGMENT, size = DP_SNAPSHOT_SIZE - offset;
 				if (size > DP_FRAGMENT)
 					size = DP_FRAGMENT;
-				DpWrite32(fragment.index, tx->cursor[peer]);
+				Aeron_WriteU32Le(fragment.index, tx->cursor[peer]);
 				memcpy(fragment.data, (const uint8_t*)&tx->snapshot + offset, size);
 				--budget;
 				if (DpSend(g_dp.peers[peer].link, DP_SNAPSHOT, tx->version, g_dp.local_id,

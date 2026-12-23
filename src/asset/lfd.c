@@ -1,4 +1,5 @@
 #include "aeron/asset/lfd.h"
+#include "aeron/byte_order.h"
 #include "decode_internal.h"
 
 #include <stdlib.h>
@@ -22,7 +23,7 @@ bool AeronLfd_Parse(const void* data, size_t size, AeronLfd* out, AeronDecodeErr
 	while (offset < size) {
 		if (size - offset < 16)
 			return decode_error(error, 21, "truncated LFD entry header");
-		const uint32_t entry_size = decode_u32(bytes + offset + 12);
+		const uint32_t entry_size = Aeron_ReadU32Le(bytes + offset + 12);
 		if ((size_t)entry_size > size - offset - 16)
 			return decode_error(error, 22, "LFD entry %u is truncated", count);
 		offset += 16 + (size_t)entry_size;
@@ -39,7 +40,7 @@ bool AeronLfd_Parse(const void* data, size_t size, AeronLfd* out, AeronDecodeErr
 			AERON_LFD_FOURCC(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
 		memcpy(entry->name, bytes + offset + 4, 8);
 		entry->name[8] = '\0';
-		entry->size = decode_u32(bytes + offset + 12);
+		entry->size = Aeron_ReadU32Le(bytes + offset + 12);
 		entry->data = bytes + offset + 16;
 		offset += 16 + entry->size;
 	}

@@ -1,4 +1,5 @@
 #include "emissive_light_blob.h"
+#include "aeron/byte_order.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -18,23 +19,18 @@ typedef struct Writer {
 static void put_u8(Writer* w, uint8_t value) { *w->p++ = value; }
 
 static void put_u16(Writer* w, uint16_t value) {
-	w->p[0] = (uint8_t)value;
-	w->p[1] = (uint8_t)(value >> 8);
+	Aeron_WriteU16Le(w->p, value);
 	w->p += 2;
 }
 
 static void put_u32(Writer* w, uint32_t value) {
-	w->p[0] = (uint8_t)value;
-	w->p[1] = (uint8_t)(value >> 8);
-	w->p[2] = (uint8_t)(value >> 16);
-	w->p[3] = (uint8_t)(value >> 24);
+	Aeron_WriteU32Le(w->p, value);
 	w->p += 4;
 }
 
 static void put_f32(Writer* w, float value) {
-	uint32_t bits;
-	memcpy(&bits, &value, sizeof bits);
-	put_u32(w, bits);
+	Aeron_WriteF32Le(w->p, value);
+	w->p += 4;
 }
 
 static uint64_t block_size(const AeronFlightEmissiveLight* l) {

@@ -1,3 +1,4 @@
+#include "aeron/byte_order.h"
 #include "aeron/random.h"
 #include "dplay_directory_internal.h"
 #include "dplay_internal.h"
@@ -12,12 +13,12 @@ int DpOperationWaiting(void) {
 		return 1;
 	if (op->result || op->kind != DP_CONTROL)
 		return 0;
-	if (DpRead32(control->operation) == DP_CREATE_PLAYER) {
+	if (Aeron_ReadU32Le(control->operation) == DP_CREATE_PLAYER) {
 		peer = DpFindPeer(op->id);
 		return peer < 0 || !g_dp.peers[peer].active;
 	}
-	if (DpRead32(control->operation) == DP_RENAME_PLAYER) {
-		peer = DpFindPeer(DpRead32(control->player));
+	if (Aeron_ReadU32Le(control->operation) == DP_RENAME_PLAYER) {
+		peer = DpFindPeer(Aeron_ReadU32Le(control->player));
 		return peer < 0 || strcmp(g_dp.peers[peer].short_name, control->short_name) ||
 			   strcmp(g_dp.peers[peer].long_name, control->long_name);
 	}
@@ -56,10 +57,10 @@ HRESULT DpBeginOperation(unsigned kind, const void* data, unsigned size, DPID* i
 static void DpAccept(DpLink link, uint32_t request, DPID id, HRESULT result) {
 	DpWireAccept data;
 	int peer = DpFindPeer(id);
-	DpWrite32(data.result, (uint32_t)result);
-	DpWrite32(data.player, id);
-	DpWrite32(data.revision, peer >= 0 ? g_dp.peers[peer].open_version : g_dp.version);
-	DpWrite32(data.maximum, g_dp.maximum);
+	Aeron_WriteU32Le(data.result, (uint32_t)result);
+	Aeron_WriteU32Le(data.player, id);
+	Aeron_WriteU32Le(data.revision, peer >= 0 ? g_dp.peers[peer].open_version : g_dp.version);
+	Aeron_WriteU32Le(data.maximum, g_dp.maximum);
 	DpSend(link, DP_ACCEPT, request, g_dp.host_id, id, &data, sizeof(data));
 }
 
@@ -104,16 +105,16 @@ void DpHandleOpen(DpLink link, unsigned kind, uint32_t request, DPID from, DPID 
 			   g_dp.operation.kind == DP_OPEN && g_dp.operation.request == request &&
 			   g_dp.operation.result == DPERR_PENDING && link == g_dp.host_link) {
 		const DpWireAccept* reply = (const DpWireAccept*)data;
-		HRESULT result = (HRESULT)DpRead32(reply->result);
-		DPID id = DpRead32(reply->player);
+		HRESULT result = (HRESULT)Aeron_ReadU32Le(reply->result);
+		DPID id = Aeron_ReadU32Le(reply->player);
 		if (!result) {
-			if (!id || id != to || id == from || !from || !DpRead32(reply->maximum) ||
-				DpRead32(reply->maximum) > DP_PEERS)
+			if (!id || id != to || id == from || !from || !Aeron_ReadU32Le(reply->maximum) ||
+				Aeron_ReadU32Le(reply->maximum) > DP_PEERS)
 				return;
 			g_dp.local_id = id;
 			g_dp.host_id = from;
-			g_dp.maximum = DpRead32(reply->maximum);
-			g_dp.version = DpRead32(reply->revision);
+			g_dp.maximum = Aeron_ReadU32Le(reply->maximum);
+			g_dp.version = Aeron_ReadU32Le(reply->revision);
 			g_dp.peers[0].id = from;
 			g_dp.peers[0].link = link;
 			g_dp.peers[0].last_seen = DpNow();

@@ -1,3 +1,4 @@
+#include "aeron/byte_order.h"
 #include "dplay_directory_internal.h"
 #include "dplay_internal.h"
 
@@ -18,34 +19,17 @@ void DpWake(void) {
 		g_wake_callback(g_wake_user);
 }
 
-uint32_t DpRead32(const uint8_t* data) {
-	return (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) |
-		   ((uint32_t)data[3] << 24);
-}
-
-void DpWrite32(uint8_t* data, uint32_t value) {
-	for (unsigned i = 0; i < sizeof(DpWireU32); ++i)
-		data[i] = (uint8_t)(value >> (i * 8));
-}
-
-uint16_t DpRead16(const uint8_t* data) { return (uint16_t)(data[0] | ((uint16_t)data[1] << 8)); }
-
-void DpWrite16(uint8_t* data, uint16_t value) {
-	data[0] = (uint8_t)value;
-	data[1] = (uint8_t)(value >> 8);
-}
-
 void DpReadGuid(const uint8_t* data, GUID* value) {
-	value->Data1 = DpRead32(data);
-	value->Data2 = DpRead16(data + 4);
-	value->Data3 = DpRead16(data + 6);
+	value->Data1 = Aeron_ReadU32Le(data);
+	value->Data2 = Aeron_ReadU16Le(data + 4);
+	value->Data3 = Aeron_ReadU16Le(data + 6);
 	memcpy(value->Data4, data + 8, 8);
 }
 
 void DpWriteGuid(uint8_t* data, const GUID* value) {
-	DpWrite32(data, value->Data1);
-	DpWrite16(data + 4, value->Data2);
-	DpWrite16(data + 6, value->Data3);
+	Aeron_WriteU32Le(data, value->Data1);
+	Aeron_WriteU16Le(data + 4, value->Data2);
+	Aeron_WriteU16Le(data + 6, value->Data3);
 	memcpy(data + 8, value->Data4, 8);
 }
 
@@ -71,14 +55,14 @@ int DpSend(DpLink link, unsigned kind, uint32_t request, DPID from, DPID to, con
 	if (size > sizeof(packet) - DP_HEADER || !DpIce_Matches(link, &g_dp.app, &g_dp.session))
 		return -1;
 	memcpy(header->magic, "ADP2", sizeof(header->magic));
-	DpWrite32(header->version, DP_PROTOCOL);
+	Aeron_WriteU32Le(header->version, DP_PROTOCOL);
 	DpWriteGuid(header->application, &g_dp.app);
 	DpWriteGuid(header->session, &g_dp.session);
-	DpWrite32(header->sender, from);
-	DpWrite32(header->recipient, to);
+	Aeron_WriteU32Le(header->sender, from);
+	Aeron_WriteU32Le(header->recipient, to);
 	header->kind = (uint8_t)kind;
-	DpWrite16(header->payload_size, (uint16_t)size);
-	DpWrite32(header->request, request);
+	Aeron_WriteU16Le(header->payload_size, (uint16_t)size);
+	Aeron_WriteU32Le(header->request, request);
 	if (size)
 		memcpy(packet + DP_HEADER, data, size);
 	return DpIce_Send(link, packet, DP_HEADER + size);
@@ -202,7 +186,7 @@ static int DpPayloadValid(unsigned kind, const uint8_t* data, unsigned size) {
 			const DpWireFragment* fragment = (const DpWireFragment*)data;
 			if (size < DP_FRAGMENT_HEADER)
 				return 0;
-			index = DpRead32(fragment->index);
+			index = Aeron_ReadU32Le(fragment->index);
 			if (index >= DP_FRAGMENT_COUNT)
 				return 0;
 			bytes = DP_SNAPSHOT_SIZE - index * DP_FRAGMENT;
@@ -219,18 +203,18 @@ static void DpIngress(DpLink link, const uint8_t* packet, unsigned received) {
 	const DpWireHeader* header = (const DpWireHeader*)packet;
 	GUID app, session;
 	if (received < DP_HEADER || memcmp(header->magic, "ADP2", 4) ||
-		DpRead32(header->version) != DP_PROTOCOL || header->reserved)
+		Aeron_ReadU32Le(header->version) != DP_PROTOCOL || header->reserved)
 		return;
 	DpReadGuid(header->application, &app);
 	DpReadGuid(header->session, &session);
 	if (!DpIce_Matches(link, &app, &session) || memcmp(&app, &g_dp.app, sizeof(app)) ||
 		memcmp(&session, &g_dp.session, sizeof(session)))
 		return;
-	unsigned size = DpRead16(header->payload_size), kind = header->kind;
+	unsigned size = Aeron_ReadU16Le(header->payload_size), kind = header->kind;
 	if (size != received - DP_HEADER || !DpPayloadValid(kind, packet + DP_HEADER, size))
 		return;
-	uint32_t request = DpRead32(header->request);
-	DPID from = DpRead32(header->sender), to = DpRead32(header->recipient);
+	uint32_t request = Aeron_ReadU32Le(header->request);
+	DPID from = Aeron_ReadU32Le(header->sender), to = Aeron_ReadU32Le(header->recipient);
 	if (kind == DP_OPEN || kind == DP_ACCEPT) {
 		if ((kind == DP_OPEN && (!g_dp.host || from || to)) ||
 			(kind == DP_ACCEPT && (g_dp.host || link != g_dp.host_link || !from)))

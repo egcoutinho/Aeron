@@ -20,6 +20,7 @@
 
 #include "aeron/asset/flight_model.h"
 #include "aeron/asset/opt_sim_model.h"
+#include "aeron/byte_order.h"
 #include "aeron/collision/face_bvh.h"
 #include "cJSON.h"
 
@@ -204,17 +205,10 @@ static bool lods_wanted(cJSON* json, int root) {
  * tangent[4]. */
 #define LOD_ADDED_VERTEX_SIZE 44
 
-static void put_u32(uint8_t* p, uint32_t value) {
-	p[0] = (uint8_t)value;
-	p[1] = (uint8_t)(value >> 8);
-	p[2] = (uint8_t)(value >> 16);
-	p[3] = (uint8_t)(value >> 24);
-}
-
 static void put_float(uint8_t* p, float value) {
 	uint32_t bits;
 	memcpy(&bits, &value, sizeof bits);
-	put_u32(p, bits);
+	Aeron_WriteU32Le(p, bits);
 }
 
 /* Writes the generated levels in the lodData layout
@@ -230,25 +224,25 @@ static bool cook_lods(const AeronGltfModel* render, const AeronLodLevel* levels,
 	if (!p)
 		return false;
 	memcpy(p, "ALOD", 4);
-	put_u32(p + 4, 1);
-	put_u32(p + 8, (uint32_t)count);
-	put_u32(p + 12, render->vertex_count);
+	Aeron_WriteU32Le(p + 4, 1);
+	Aeron_WriteU32Le(p + 8, (uint32_t)count);
+	Aeron_WriteU32Le(p + 12, render->vertex_count);
 	for (int l = 0; l < count; l++) {
 		uint8_t* h = p + 16 + (size_t)l * 36;
 		put_float(h, levels[l].error);
-		put_u32(h + 4, levels[l].index_count);
+		Aeron_WriteU32Le(h + 4, levels[l].index_count);
 		for (int k = 0; k < 6; k++)
-			put_u32(h + 8 + 4 * (size_t)k, levels[l].ranges[k]);
-		put_u32(h + 32, levels[l].vertex_count);
+			Aeron_WriteU32Le(h + 8 + 4 * (size_t)k, levels[l].ranges[k]);
+		Aeron_WriteU32Le(h + 32, levels[l].vertex_count);
 	}
 	uint8_t* q = p + 16 + (size_t)count * 36;
 	for (int l = 0; l < count; l++) {
 		for (uint32_t i = 0; i < levels[l].index_count; i++, q += 4)
-			put_u32(q, levels[l].indices[i]);
+			Aeron_WriteU32Le(q, levels[l].indices[i]);
 		for (uint32_t a = 0; a < levels[l].vertex_count; a++, q += LOD_ADDED_VERTEX_SIZE) {
 			const AeronGltfVertex* v = &levels[l].vertices[a];
-			put_u32(q, levels[l].vertex_sources[a]);
-			put_u32(q + 4, v->prim_id);
+			Aeron_WriteU32Le(q, levels[l].vertex_sources[a]);
+			Aeron_WriteU32Le(q + 4, v->prim_id);
 			put_float(q + 8, v->uv[0]);
 			put_float(q + 12, v->uv[1]);
 			for (int k = 0; k < 3; k++)

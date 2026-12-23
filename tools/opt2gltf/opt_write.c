@@ -1,4 +1,5 @@
 #include "opt_write.h"
+#include "aeron/byte_order.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -46,22 +47,9 @@ struct opt_writer {
 
 /* ===== Little-endian encoding ======================================== */
 
-static void put_u32(uint8_t* out, uint32_t value) {
-	out[0] = (uint8_t)value;
-	out[1] = (uint8_t)(value >> 8);
-	out[2] = (uint8_t)(value >> 16);
-	out[3] = (uint8_t)(value >> 24);
-}
-
-static void put_f32(uint8_t* out, float value) {
-	uint32_t bits;
-	memcpy(&bits, &value, sizeof bits);
-	put_u32(out, bits);
-}
-
 static uint8_t* put_vec3(uint8_t* out, const float value[3]) {
 	for (int axis = 0; axis < 3; ++axis)
-		put_f32(out + axis * 4, value[axis]);
+		Aeron_WriteF32Le(out + axis * 4, value[axis]);
 	return out + 12;
 }
 
@@ -156,7 +144,7 @@ static opt_wnode_t vector_node(opt_writer_t* writer, int32_t type, const float* 
 	if (!payload)
 		return 0;
 	for (size_t index = 0; index < (size_t)count * (size_t)width; ++index)
-		put_f32(payload + index * 4, values[index]);
+		Aeron_WriteF32Le(payload + index * 4, values[index]);
 	return add_node(writer, type, NULL, NULL, 0, count, payload, (uint32_t)size);
 }
 
@@ -177,13 +165,13 @@ opt_wnode_t opt_w_descriptor(opt_writer_t* writer, const AeronOptMeshDescriptor*
 	if (!payload)
 		return node_failed(writer);
 	uint8_t* cursor = payload;
-	put_u32(cursor, (uint32_t)descriptor->mesh_type);
-	put_u32(cursor + 4, (uint32_t)descriptor->explosion_type);
+	Aeron_WriteU32Le(cursor, (uint32_t)descriptor->mesh_type);
+	Aeron_WriteU32Le(cursor + 4, (uint32_t)descriptor->explosion_type);
 	cursor = put_vec3(cursor + 8, descriptor->span);
 	cursor = put_vec3(cursor, descriptor->center);
 	cursor = put_vec3(cursor, descriptor->box_min);
 	cursor = put_vec3(cursor, descriptor->box_max);
-	put_u32(cursor, (uint32_t)descriptor->target_id);
+	Aeron_WriteU32Le(cursor, (uint32_t)descriptor->target_id);
 	put_vec3(cursor + 4, descriptor->target);
 	return add_node(writer, NODE_MESH_DESCRIPTOR, NULL, NULL, 0, 1, payload, 72);
 }
@@ -203,7 +191,7 @@ opt_wnode_t opt_w_hardpoint(opt_writer_t* writer, const AeronOptHardpoint* hardp
 	uint8_t* payload = hardpoint ? payload_alloc(writer, 16) : NULL;
 	if (!payload)
 		return node_failed(writer);
-	put_u32(payload, (uint32_t)hardpoint->type);
+	Aeron_WriteU32Le(payload, (uint32_t)hardpoint->type);
 	put_vec3(payload + 4, hardpoint->position);
 	return add_node(writer, NODE_HARDPOINT, NULL, NULL, 0, 1, payload, 16);
 }
@@ -212,9 +200,9 @@ opt_wnode_t opt_w_engine_glow(opt_writer_t* writer, const AeronOptEngineGlow* gl
 	uint8_t* payload = glow ? payload_alloc(writer, 72) : NULL;
 	if (!payload)
 		return node_failed(writer);
-	put_u32(payload, (uint32_t)glow->is_disabled);
-	put_u32(payload + 4, glow->core_color);
-	put_u32(payload + 8, glow->outer_color);
+	Aeron_WriteU32Le(payload, (uint32_t)glow->is_disabled);
+	Aeron_WriteU32Le(payload + 4, glow->core_color);
+	Aeron_WriteU32Le(payload + 8, glow->outer_color);
 	uint8_t* cursor = put_vec3(payload + 12, glow->dimensions);
 	cursor = put_vec3(cursor, glow->position);
 	cursor = put_vec3(cursor, glow->look);
@@ -227,7 +215,7 @@ opt_wnode_t opt_w_face_data_stub(opt_writer_t* writer) {
 	uint8_t* payload = payload_alloc(writer, 4);
 	if (!payload)
 		return 0;
-	put_u32(payload, 0);
+	Aeron_WriteU32Le(payload, 0);
 	return add_node(writer, NODE_FACE_DATA, NULL, NULL, 0, 0, payload, 4);
 }
 
@@ -239,7 +227,7 @@ opt_wnode_t opt_w_face_grouping(opt_writer_t* writer, const float* inverse_dista
 	if (!payload)
 		return 0;
 	for (int index = 0; index < count; ++index)
-		put_f32(payload + index * 4, inverse_distances[index]);
+		Aeron_WriteF32Le(payload + index * 4, inverse_distances[index]);
 	return add_node(writer, NODE_FACE_GROUPING, NULL, lods, count, count, payload, (uint32_t)count * 4);
 }
 
@@ -257,12 +245,12 @@ opt_wnode_t opt_w_texture(opt_writer_t* writer, const char* name, int width, int
 	uint8_t* payload = payload_alloc(writer, size);
 	if (!payload)
 		return 0;
-	put_u32(payload, 0); /* palette address, set at finish */
-	put_u32(payload + 4, 0);
-	put_u32(payload + 8, (uint32_t)(width * height));
-	put_u32(payload + 12, (uint32_t)chain_bytes);
-	put_u32(payload + 16, (uint32_t)width);
-	put_u32(payload + 20, (uint32_t)height);
+	Aeron_WriteU32Le(payload, 0); /* palette address, set at finish */
+	Aeron_WriteU32Le(payload + 4, 0);
+	Aeron_WriteU32Le(payload + 8, (uint32_t)(width * height));
+	Aeron_WriteU32Le(payload + 12, (uint32_t)chain_bytes);
+	Aeron_WriteU32Le(payload + 16, (uint32_t)width);
+	Aeron_WriteU32Le(payload + 20, (uint32_t)height);
 	memcpy(payload + TEXTURE_HEADER_BYTES, mip_chain, (size_t)chain_bytes);
 	uint8_t* block = payload + TEXTURE_HEADER_BYTES + chain_bytes;
 	memset(block, 0xCD, prefix);
@@ -347,13 +335,13 @@ int opt_writer_finish(opt_writer_t* writer, const opt_wnode_t* roots, int root_c
 	uint8_t* out = calloc(1, (size_t)cursor);
 	if (!out)
 		return fail(error, error_size, "out of memory serializing OPT image");
-	put_u32(out, OPT_WRITE_BASE_ADDRESS);
+	Aeron_WriteU32Le(out, OPT_WRITE_BASE_ADDRESS);
 	out[4] = 2;
 	out[5] = 0;
-	put_u32(out + 6, (uint32_t)root_count);
-	put_u32(out + 10, OPT_WRITE_BASE_ADDRESS + CONTAINER_BYTES);
+	Aeron_WriteU32Le(out + 6, (uint32_t)root_count);
+	Aeron_WriteU32Le(out + 10, OPT_WRITE_BASE_ADDRESS + CONTAINER_BYTES);
 	for (int index = 0; index < root_count; ++index)
-		put_u32(out + CONTAINER_BYTES + (size_t)index * 4, address_of(writer, roots[index]));
+		Aeron_WriteU32Le(out + CONTAINER_BYTES + (size_t)index * 4, address_of(writer, roots[index]));
 	for (uint32_t index = 0; index < writer->count; ++index) {
 		const write_node* node = &writer->nodes[index];
 		if (!node->placed)
@@ -363,12 +351,12 @@ int opt_writer_finish(opt_writer_t* writer, const opt_wnode_t* roots, int root_c
 		const uint32_t names_at = node->offset + NODE_HEADER_BYTES;
 		const uint32_t children_at = names_at + name_bytes;
 		const uint32_t payload_at = children_at + node->child_count * 4;
-		put_u32(at, node->name ? OPT_WRITE_BASE_ADDRESS + names_at : 0);
-		put_u32(at + 4, (uint32_t)node->type);
-		put_u32(at + 8, node->child_count);
-		put_u32(at + 12, node->child_count ? OPT_WRITE_BASE_ADDRESS + children_at : 0);
-		put_u32(at + 16, (uint32_t)node->param1);
-		put_u32(at + 20, node->payload_size ? OPT_WRITE_BASE_ADDRESS + payload_at : 0);
+		Aeron_WriteU32Le(at, node->name ? OPT_WRITE_BASE_ADDRESS + names_at : 0);
+		Aeron_WriteU32Le(at + 4, (uint32_t)node->type);
+		Aeron_WriteU32Le(at + 8, node->child_count);
+		Aeron_WriteU32Le(at + 12, node->child_count ? OPT_WRITE_BASE_ADDRESS + children_at : 0);
+		Aeron_WriteU32Le(at + 16, (uint32_t)node->param1);
+		Aeron_WriteU32Le(at + 20, node->payload_size ? OPT_WRITE_BASE_ADDRESS + payload_at : 0);
 		if (name_bytes)
 			memcpy(out + names_at, node->name, name_bytes);
 		for (uint32_t child = 0; child < node->child_count; ++child) {
@@ -376,12 +364,12 @@ int opt_writer_finish(opt_writer_t* writer, const opt_wnode_t* roots, int root_c
 				free(out);
 				return fail(error, error_size, "invalid OPT child handle");
 			}
-			put_u32(out + children_at + child * 4, address_of(writer, node->children[child]));
+			Aeron_WriteU32Le(out + children_at + child * 4, address_of(writer, node->children[child]));
 		}
 		if (node->payload_size)
 			memcpy(out + payload_at, node->payload, node->payload_size);
 		if (node->type == NODE_TEXTURE)
-			put_u32(out + payload_at, OPT_WRITE_BASE_ADDRESS + payload_at + node->palette_offset);
+			Aeron_WriteU32Le(out + payload_at, OPT_WRITE_BASE_ADDRESS + payload_at + node->palette_offset);
 	}
 	*payload = out;
 	*payload_size = (int)cursor;

@@ -26,6 +26,7 @@
  */
 
 #include "opt.h"
+#include "aeron/byte_order.h"
 
 #define XXH_INLINE_ALL
 #include "xxhash.h"
@@ -98,23 +99,12 @@ typedef struct {
 } opt_texture_binding_t;
 
 /* --- Read helpers --------------------------------------------------------- */
-/*
- * Reading through pointer casts on the file buffer would work on
- * little-endian hosts (x86, ARM). memcpy keeps the parser correct under
- * strict aliasing, and a big-endian port only needs a byte swap in ru32.
- */
 
-static int32_t ru32(const uint8_t* buf, size_t off) {
-	int32_t v;
-	memcpy(&v, buf + off, sizeof v);
-	return v;
-}
+/* These read a value at offset `off` of the file buffer. */
 
-static float rf32(const uint8_t* buf, size_t off) {
-	float v;
-	memcpy(&v, buf + off, sizeof v);
-	return v;
-}
+static int32_t ru32(const uint8_t* buf, size_t off) { return Aeron_ReadI32Le(buf + off); }
+
+static float rf32(const uint8_t* buf, size_t off) { return Aeron_ReadF32Le(buf + off); }
 
 static void rvec3(const uint8_t* buf, size_t off, opt_vec3_t* v) {
 	v->x = rf32(buf, off);

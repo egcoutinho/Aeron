@@ -38,6 +38,7 @@
 #define ZSTD_STATIC_LINKING_ONLY /* ZSTD_c_literalCompressionMode */
 #include <zstd.h>
 
+#include "aeron/byte_order.h"
 #include "aeron/scene/volume_pack.h"
 #include "bc7_codec.h"
 #include "effect_bake.h"
@@ -513,11 +514,6 @@ static void slot_smoke_box(const uint8_t* blocks, int stride, uint8_t box[3]) {
 	}
 }
 
-/* Appends a little-endian 16-bit value. */
-static void put16(uint8_t* at, unsigned value) {
-	at[0] = (uint8_t)(value & 255u), at[1] = (uint8_t)(value >> 8 & 255u);
-}
-
 /* Occupied bricks of one level, compressed on the worker threads. */
 typedef struct LevelBricks {
 	const Level* level;
@@ -631,8 +627,8 @@ static void level_chunk(const LevelBricks* job, const uint8_t* jumps, PackLevelH
 	for (int x = 0; x < bricks; ++x)
 		for (int y = 0; y < bricks; ++y)
 			for (int z = 0; z < bricks; ++z)
-				put16(index + (((size_t)x * head->index_rows + y) * PACK_INDEX_ROW + z) * 8 + 6,
-					  jumps[((size_t)x * bricks + y) * bricks + z]);
+				Aeron_WriteU16Le(index + (((size_t)x * head->index_rows + y) * PACK_INDEX_ROW + z) * 8 + 6,
+								 jumps[((size_t)x * bricks + y) * bricks + z]);
 	for (int i = 0; i < job->count; ++i) {
 		const uint8_t* record = job->records + (size_t)i * 8;
 		const size_t texel = ((size_t)record[0] * head->index_rows + record[1]) * PACK_INDEX_ROW + record[2];
@@ -640,7 +636,7 @@ static void level_chunk(const LevelBricks* job, const uint8_t* jumps, PackLevelH
 		entry[0] = (uint8_t)(i % PACK_ATLAS_SLOTS), entry[1] = record[5];
 		entry[2] = (uint8_t)(i / PACK_ATLAS_SLOTS), entry[3] = record[6];
 		entry[4] = 0, entry[5] = record[7];
-		put16(entry + 6, 0x8000u | (job->flame_of[i] >= 0 ? 0x100u : 0u) | record[3]);
+		Aeron_WriteU16Le(entry + 6, 0x8000u | (job->flame_of[i] >= 0 ? 0x100u : 0u) | record[3]);
 		uint8_t* flame_entry = flame_index + texel * 4;
 		if (job->flame_of[i] >= 0)
 			flame_entry[0] = (uint8_t)(job->flame_of[i] % PACK_ATLAS_SLOTS),

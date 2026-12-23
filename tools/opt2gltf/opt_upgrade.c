@@ -1,3 +1,4 @@
+#include "aeron/byte_order.h"
 #include "opt.h"
 
 #include <stdarg.h>
@@ -27,26 +28,6 @@ typedef struct OptCanonicalMesh {
 	int32_t normal_count;
 	int32_t uv_count;
 } OptCanonicalMesh;
-
-static uint16_t read_u16(const uint8_t* p) { return (uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8); }
-
-static uint32_t read_u32(const uint8_t* p) {
-	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static int32_t read_i32(const uint8_t* p) { return (int32_t)read_u32(p); }
-
-static void write_u16(uint8_t* p, uint16_t value) {
-	p[0] = (uint8_t)value;
-	p[1] = (uint8_t)(value >> 8);
-}
-
-static void write_u32(uint8_t* p, uint32_t value) {
-	p[0] = (uint8_t)value;
-	p[1] = (uint8_t)(value >> 8);
-	p[2] = (uint8_t)(value >> 16);
-	p[3] = (uint8_t)(value >> 24);
-}
 
 static void upgrade_error(opt_error_t* error, const char* format, ...) {
 	if (!error || error->msg[0])
@@ -124,12 +105,12 @@ static uint32_t builder_node(OptImageBuilder* builder, const char* name, int32_t
 	if (builder->failed)
 		return 0;
 	uint8_t* node = builder->data + offset;
-	write_u32(node, name_address);
-	write_u32(node + 4, (uint32_t)type);
-	write_u32(node + 8, (uint32_t)child_count);
-	write_u32(node + 12, children_address);
-	write_u32(node + 16, (uint32_t)param1);
-	write_u32(node + 20, param2);
+	Aeron_WriteU32Le(node, name_address);
+	Aeron_WriteU32Le(node + 4, (uint32_t)type);
+	Aeron_WriteU32Le(node + 8, (uint32_t)child_count);
+	Aeron_WriteU32Le(node + 12, children_address);
+	Aeron_WriteU32Le(node + 16, (uint32_t)param1);
+	Aeron_WriteU32Le(node + 20, param2);
 	return builder_address(offset);
 }
 
@@ -154,13 +135,13 @@ static int source_node_type_supported(int32_t type) {
 }
 
 static int validate_v1_graph(const uint8_t* source, size_t size, opt_error_t* error) {
-	if (size < 22 || read_i32(source) != -1 || read_i32(source + 4) != (int32_t)(size - 8)) {
+	if (size < 22 || Aeron_ReadI32Le(source) != -1 || Aeron_ReadI32Le(source + 4) != (int32_t)(size - 8)) {
 		upgrade_error(error, "input is not a valid version-1 OPT image");
 		return 0;
 	}
-	const uint32_t serialized_base = read_u32(source + 8);
-	const int32_t root_count = read_i32(source + 14);
-	const uint32_t root_address = read_u32(source + 18);
+	const uint32_t serialized_base = Aeron_ReadU32Le(source + 8);
+	const int32_t root_count = Aeron_ReadI32Le(source + 14);
+	const uint32_t root_address = Aeron_ReadU32Le(source + 18);
 	const size_t max_nodes = (size - 8) / OPT_NODE_BYTES + 1;
 	if (root_count < 0 || (size_t)root_count > max_nodes || root_address < serialized_base) {
 		upgrade_error(error, "invalid version-1 OPT root table");
@@ -183,7 +164,7 @@ static int validate_v1_graph(const uint8_t* source, size_t size, opt_error_t* er
 	size_t stack_count = 0;
 	size_t visited_count = 0;
 	for (int32_t i = 0; i < root_count; ++i)
-		stack[stack_count++] = read_u32(source + root_offset + (size_t)i * 4);
+		stack[stack_count++] = Aeron_ReadU32Le(source + root_offset + (size_t)i * 4);
 
 	while (stack_count) {
 		const uint32_t address = stack[--stack_count];
@@ -204,9 +185,9 @@ static int validate_v1_graph(const uint8_t* source, size_t size, opt_error_t* er
 			goto fail;
 		}
 		visited[visited_count++] = address;
-		const int32_t type = read_i32(source + offset + 4);
-		const int32_t child_count = read_i32(source + offset + 8);
-		const uint32_t child_address = read_u32(source + offset + 12);
+		const int32_t type = Aeron_ReadI32Le(source + offset + 4);
+		const int32_t child_count = Aeron_ReadI32Le(source + offset + 8);
+		const uint32_t child_address = Aeron_ReadU32Le(source + offset + 12);
 		if (!source_node_type_supported(type)) {
 			upgrade_error(error, "unsupported version-1 OPT node type %d", type);
 			goto fail;
@@ -224,7 +205,7 @@ static int validate_v1_graph(const uint8_t* source, size_t size, opt_error_t* er
 				goto fail;
 			}
 			for (int32_t child = 0; child < child_count; ++child)
-				stack[stack_count++] = read_u32(source + table + (size_t)child * 4);
+				stack[stack_count++] = Aeron_ReadU32Le(source + table + (size_t)child * 4);
 		}
 	}
 	free(stack);
@@ -387,7 +368,7 @@ static uint32_t build_face_node(OptImageBuilder* builder, const opt_face_group_t
 	if (builder->failed)
 		return 0;
 	uint8_t* payload = builder->data + offset;
-	write_u32(payload, (uint32_t)group->edges_count);
+	Aeron_WriteU32Le(payload, (uint32_t)group->edges_count);
 	uint8_t* records = payload + 4;
 	uint8_t* normals = records + face_count * 64;
 	uint8_t* gradients = normals + face_count * 12;
@@ -498,13 +479,13 @@ static uint32_t build_face_group_node(OptImageBuilder* builder, const opt_mesh_t
 
 static uint32_t build_descriptor_node(OptImageBuilder* builder, const opt_mesh_descriptor_t* descriptor) {
 	uint8_t payload[72];
-	write_u32(payload, (uint32_t)descriptor->mesh_type);
-	write_u32(payload + 4, (uint32_t)descriptor->explosion_type);
+	Aeron_WriteU32Le(payload, (uint32_t)descriptor->mesh_type);
+	Aeron_WriteU32Le(payload + 4, (uint32_t)descriptor->explosion_type);
 	memcpy(payload + 8, &descriptor->span, 12);
 	memcpy(payload + 20, &descriptor->center, 12);
 	memcpy(payload + 32, &descriptor->bbox_min, 12);
 	memcpy(payload + 44, &descriptor->bbox_max, 12);
-	write_u32(payload + 56, (uint32_t)descriptor->target_id);
+	Aeron_WriteU32Le(payload + 56, (uint32_t)descriptor->target_id);
 	memcpy(payload + 60, &descriptor->target, 12);
 	const uint32_t address = builder_blob(builder, payload, sizeof payload, 4);
 	return builder_node(builder, NULL, OPT_NODE_MESH_DESCRIPTOR, 1, address, NULL, 0);
@@ -537,7 +518,7 @@ static uint32_t build_mesh_root(OptImageBuilder* builder, const opt_mesh_t* mesh
 	}
 	for (int32_t index = 0; index < mesh->hardpoint_count; ++index) {
 		uint8_t payload[16];
-		write_u32(payload, (uint32_t)mesh->hardpoints[index].type);
+		Aeron_WriteU32Le(payload, (uint32_t)mesh->hardpoints[index].type);
 		memcpy(payload + 4, &mesh->hardpoints[index].pos, 12);
 		const uint32_t address = builder_blob(builder, payload, sizeof payload, 4);
 		children[count++] = builder_node(builder, NULL, OPT_NODE_HARDPOINT, 1, address, NULL, 0);
@@ -590,12 +571,13 @@ static int build_texture_nodes(OptImageBuilder* builder, const opt_file_t* model
 		if (builder->failed)
 			break;
 		uint8_t* payload = builder->data + offset;
-		write_u32(payload, palettes[index]);
-		write_u32(payload + 4, 0);
-		write_u32(payload + 8, texture->mip_count > 1 ? (uint32_t)(texture->width * texture->height) : 0);
-		write_u32(payload + 12, (uint32_t)texture->mip_chain_bytes);
-		write_u32(payload + 16, (uint32_t)texture->width);
-		write_u32(payload + 20, (uint32_t)texture->height);
+		Aeron_WriteU32Le(payload, palettes[index]);
+		Aeron_WriteU32Le(payload + 4, 0);
+		Aeron_WriteU32Le(payload + 8,
+						 texture->mip_count > 1 ? (uint32_t)(texture->width * texture->height) : 0);
+		Aeron_WriteU32Le(payload + 12, (uint32_t)texture->mip_chain_bytes);
+		Aeron_WriteU32Le(payload + 16, (uint32_t)texture->width);
+		Aeron_WriteU32Le(payload + 20, (uint32_t)texture->height);
 		memcpy(payload + 24, texture->pixels, (size_t)texture->mip_chain_bytes);
 		texture_nodes[index] =
 			builder_node(builder, texture->name, OPT_NODE_TEXTURE, 1, builder_address(offset), NULL, 0);
@@ -640,15 +622,15 @@ int opt_upgrade_v1_memory(const void* source, size_t source_size, uint8_t** outp
 	for (int32_t mesh = 0; mesh < model->mesh_count && !builder.failed; ++mesh) {
 		const uint32_t root =
 			build_mesh_root(&builder, &model->meshes[mesh], texture_nodes, model->texture_count);
-		write_u32(builder.data + root_table + (size_t)mesh * 4, root);
+		Aeron_WriteU32Le(builder.data + root_table + (size_t)mesh * 4, root);
 	}
 	free(texture_nodes);
 
 	if (!builder.failed) {
-		write_u32(builder.data + container, OPT_V2_BASE_ADDRESS);
-		write_u16(builder.data + container + 4, read_u16((const uint8_t*)source + 12));
-		write_u32(builder.data + container + 6, (uint32_t)model->mesh_count);
-		write_u32(builder.data + container + 10, builder_address(root_table));
+		Aeron_WriteU32Le(builder.data + container, OPT_V2_BASE_ADDRESS);
+		Aeron_WriteU16Le(builder.data + container + 4, Aeron_ReadU16Le((const uint8_t*)source + 12));
+		Aeron_WriteU32Le(builder.data + container + 6, (uint32_t)model->mesh_count);
+		Aeron_WriteU32Le(builder.data + container + 10, builder_address(root_table));
 		if (builder.size > INT32_MAX) {
 			builder_fail(&builder, "canonical OPT payload exceeds the format limit");
 		} else {
@@ -656,8 +638,8 @@ int opt_upgrade_v1_memory(const void* source, size_t source_size, uint8_t** outp
 			if (!image) {
 				builder_fail(&builder, "out of memory finalizing canonical OPT");
 			} else {
-				write_u32(image, (uint32_t)-2);
-				write_u32(image + 4, (uint32_t)builder.size);
+				Aeron_WriteU32Le(image, (uint32_t)-2);
+				Aeron_WriteU32Le(image + 4, (uint32_t)builder.size);
 				memcpy(image + 8, builder.data, builder.size);
 				*output = image;
 				*output_size = builder.size + 8;

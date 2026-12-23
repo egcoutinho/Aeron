@@ -100,10 +100,6 @@ extern DpCore g_dp;
 
 void DpWake(void);
 void DpPumpIncoming(void);
-uint32_t DpRead32(const uint8_t* data);
-void DpWrite32(uint8_t* data, uint32_t value);
-uint16_t DpRead16(const uint8_t* data);
-void DpWrite16(uint8_t* data, uint16_t value);
 void DpReadGuid(const uint8_t* data, GUID* value);
 void DpWriteGuid(uint8_t* data, const GUID* value);
 uint64_t DpNow(void);

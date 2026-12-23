@@ -1,4 +1,5 @@
 #include "xwau_gunner_seats.h"
+#include "aeron/byte_order.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -24,7 +25,7 @@ enum {
 };
 
 static int16_t record_i16(const uint8_t* record, int offset, int seat) {
-	return (int16_t)(record[offset + 2 * seat] | record[offset + 2 * seat + 1] << 8);
+	return Aeron_ReadI16Le(record + offset + 2 * seat);
 }
 
 /* Whether the installation has FlightModels/<name>.opt. */

@@ -1,4 +1,5 @@
 #include "aeron/asset/act.h"
+#include "aeron/byte_order.h"
 #include "decode_internal.h"
 
 #include <stdlib.h>
@@ -19,13 +20,13 @@ static bool AeronAct_DecodeFrame(const uint8_t* blob, size_t size, uint32_t sub_
 								 AeronIndexedFrame* out, AeronDecodeError* error) {
 	if (!AeronAct_RangeValid(size, sub_offset, 44))
 		return decode_error(error, 60, "ACT frame %u header is truncated", frame_index);
-	const uint32_t rgb_relative = decode_u32(blob + sub_offset + 4);
-	const uint32_t rle_relative = decode_u32(blob + sub_offset + 8);
-	const uint32_t width = decode_u32(blob + sub_offset + 16);
-	const uint32_t height = decode_u32(blob + sub_offset + 20);
-	const uint32_t split = decode_u32(blob + sub_offset + 32);
-	const uint32_t bit_depth = decode_u32(blob + sub_offset + 36);
-	const uint32_t palette_count = decode_u32(blob + sub_offset + 40);
+	const uint32_t rgb_relative = Aeron_ReadU32Le(blob + sub_offset + 4);
+	const uint32_t rle_relative = Aeron_ReadU32Le(blob + sub_offset + 8);
+	const uint32_t width = Aeron_ReadU32Le(blob + sub_offset + 16);
+	const uint32_t height = Aeron_ReadU32Le(blob + sub_offset + 20);
+	const uint32_t split = Aeron_ReadU32Le(blob + sub_offset + 32);
+	const uint32_t bit_depth = Aeron_ReadU32Le(blob + sub_offset + 36);
+	const uint32_t palette_count = Aeron_ReadU32Le(blob + sub_offset + 40);
 	if (bit_depth != 24)
 		return decode_error(error, 72, "ACT frame %u requires a 24-bit palette", frame_index);
 	if (!width || !height || width > 4096 || height > 4096 || !palette_count || palette_count > 256)
@@ -55,8 +56,8 @@ static bool AeronAct_DecodeFrame(const uint8_t* blob, size_t size, uint32_t sub_
 	}
 	out->width = (uint16_t)width;
 	out->height = (uint16_t)height;
-	out->anchor_x = decode_i16(blob + rle_offset);
-	out->anchor_y = (int16_t)-decode_i16(blob + rle_offset + 4);
+	out->anchor_x = Aeron_ReadI16Le(blob + rle_offset);
+	out->anchor_y = (int16_t)-Aeron_ReadI16Le(blob + rle_offset + 4);
 	out->frame_index = frame_index;
 	const uint8_t mask = AeronAct_RunMask[split & 15];
 	const uint8_t shift = AeronAct_RunShift[split & 15];
@@ -81,7 +82,7 @@ static bool AeronAct_DecodeFrame(const uint8_t* blob, size_t size, uint32_t sub_
 			if (op == 0xfb) {
 				if (size - cursor < 2)
 					goto truncated;
-				base = decode_u16(blob + cursor);
+				base = Aeron_ReadU16Le(blob + cursor);
 				cursor += 2;
 				continue;
 			}
@@ -135,8 +136,8 @@ bool AeronAct_Decode(const void* data, size_t size, AeronIndexedFrames* out, Aer
 		memset(out, 0, sizeof *out);
 	if (!blob || !out || size < 52 || size > AERON_DECODE_MAX_ENTRY_SIZE)
 		return decode_error(error, 69, "invalid ACT payload size");
-	const uint32_t table = decode_u32(blob + 16);
-	const uint32_t count = decode_u32(blob + 24);
+	const uint32_t table = Aeron_ReadU32Le(blob + 16);
+	const uint32_t count = Aeron_ReadU32Le(blob + 24);
 	if (!count || count > 256 || !AeronAct_RangeValid(size, table, (size_t)count * 4))
 		return decode_error(error, 70, "invalid ACT frame table");
 	AeronIndexedFrame* frames = calloc(count, sizeof *frames);
@@ -145,7 +146,7 @@ bool AeronAct_Decode(const void* data, size_t size, AeronIndexedFrames* out, Aer
 	out->frames = frames;
 	out->count = (uint16_t)count;
 	for (uint32_t index = 0; index < count; ++index) {
-		const uint32_t sub_offset = decode_u32(blob + table + index * 4);
+		const uint32_t sub_offset = Aeron_ReadU32Le(blob + table + index * 4);
 		if (!AeronAct_DecodeFrame(blob, size, sub_offset, (uint16_t)index, &frames[index], error)) {
 			AeronIndexedFrames_Free(out);
 			return false;

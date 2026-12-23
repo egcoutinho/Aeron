@@ -8,6 +8,7 @@
  */
 
 #include "aeron/scene/ktx2_reader.h"
+#include "aeron/byte_order.h"
 
 #include "aeron/log.h"
 
@@ -72,14 +73,6 @@ static void ktx2_log(const char* fmt, ...) {
 	va_start(args, fmt);
 	Aeron_LogMessageV(AERON_LOG_ERROR, "aeron.scene", fmt, args);
 	va_end(args);
-}
-
-static uint32_t rd_u32_le(const uint8_t* p) {
-	return ((uint32_t)p[0]) | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static uint64_t rd_u64_le(const uint8_t* p) {
-	return ((uint64_t)rd_u32_le(p)) | ((uint64_t)rd_u32_le(p + 4) << 32);
 }
 
 /* Map vkFormat → AeronTextureFormat. Returns
@@ -213,17 +206,17 @@ static Ktx2* ktx2_parse_bytes(const uint8_t* bytes, size_t blob_size, const char
 	 * (and freed) when own_bytes is true. */
 	uint8_t* blob = (uint8_t*)bytes;
 	const uint8_t* p = blob + 12;
-	uint32_t vkFormat = rd_u32_le(p + 0);
-	/*uint32_t typeSize              = rd_u32_le(p +  4);*/
-	uint32_t pixelWidth = rd_u32_le(p + 8);
-	uint32_t pixelHeight = rd_u32_le(p + 12);
-	uint32_t pixelDepth = rd_u32_le(p + 16);
-	uint32_t layerCount = rd_u32_le(p + 20);
-	uint32_t faceCount = rd_u32_le(p + 24);
-	uint32_t levelCount = rd_u32_le(p + 28);
-	uint32_t supercompressionScheme = rd_u32_le(p + 32);
-	uint32_t dfdByteOffset = rd_u32_le(p + 36);
-	uint32_t dfdByteLength = rd_u32_le(p + 40);
+	uint32_t vkFormat = Aeron_ReadU32Le(p + 0);
+	/*uint32_t typeSize              = Aeron_ReadU32Le(p +  4);*/
+	uint32_t pixelWidth = Aeron_ReadU32Le(p + 8);
+	uint32_t pixelHeight = Aeron_ReadU32Le(p + 12);
+	uint32_t pixelDepth = Aeron_ReadU32Le(p + 16);
+	uint32_t layerCount = Aeron_ReadU32Le(p + 20);
+	uint32_t faceCount = Aeron_ReadU32Le(p + 24);
+	uint32_t levelCount = Aeron_ReadU32Le(p + 28);
+	uint32_t supercompressionScheme = Aeron_ReadU32Le(p + 32);
+	uint32_t dfdByteOffset = Aeron_ReadU32Le(p + 36);
+	uint32_t dfdByteLength = Aeron_ReadU32Le(p + 40);
 	/* kvd and sgd indices follow; ignored. */
 
 	AeronTextureFormat fmt;
@@ -292,9 +285,9 @@ static Ktx2* ktx2_parse_bytes(const uint8_t* bytes, size_t blob_size, const char
 	}
 	for (uint32_t i = 0; i < levelCount; i++) {
 		const uint8_t* q = blob + lvl_index_offset + i * 24u;
-		uint64_t off = rd_u64_le(q + 0);
-		uint64_t len = rd_u64_le(q + 8);
-		uint64_t ulen = rd_u64_le(q + 16);
+		uint64_t off = Aeron_ReadU64Le(q + 0);
+		uint64_t len = Aeron_ReadU64Le(q + 8);
+		uint64_t ulen = Aeron_ReadU64Le(q + 16);
 		if (off > blob_size || off + len > blob_size) {
 			ktx2_log("[ktx2] %s: level %u index out of range "
 					 "(off=%llu len=%llu file=%zu)",

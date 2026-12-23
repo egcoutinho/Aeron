@@ -28,6 +28,7 @@
 #include <SDL3/SDL.h>
 
 #include "aeron/audio.h"
+#include "aeron/byte_order.h"
 #include "aeron/compat/dsound.h"
 #include "aeron/vfs.h"
 #include "audio_hrtf.h"
@@ -1934,10 +1935,6 @@ static void test_surround(void) {
 
 /* --- recording --------------------------------------------------------------- */
 
-static uint32_t read_u32(const uint8_t* p) {
-	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
 /* A recording of a noise voice, written in two parts, gives a float WAV file
  * whose samples are the rendered output, bit for bit. A recording that isn't
  * written for more than 8 seconds loses frames and reports it. The files go
@@ -1981,8 +1978,8 @@ static void test_recording(void) {
 			 FRAMES, size);
 	check(read && size == 80 + FRAMES * 2 * sizeof(float) && memcmp(data, "RIFF", 4) == 0 &&
 			  memcmp(data + 8, "WAVEfmt ", 8) == 0 && data[20] == 0xFE && data[21] == 0xFF && data[22] == 2 &&
-			  read_u32(data + 24) == RATE && data[34] == 32 && read_u32(data + 68) == FRAMES &&
-			  memcmp(data + 72, "data", 4) == 0 && read_u32(data + 76) == FRAMES * 2 * sizeof(float),
+			  Aeron_ReadU32Le(data + 24) == RATE && data[34] == 32 && Aeron_ReadU32Le(data + 68) == FRAMES &&
+			  memcmp(data + 72, "data", 4) == 0 && Aeron_ReadU32Le(data + 76) == FRAMES * 2 * sizeof(float),
 		  what);
 	check(read && size == 80 + FRAMES * 2 * sizeof(float) && memcmp(data + 80, out, sizeof out) == 0,
 		  "its samples are the rendered output, bit for bit");

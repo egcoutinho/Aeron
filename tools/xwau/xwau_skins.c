@@ -1,4 +1,5 @@
 #include "xwau_skins.h"
+#include "aeron/byte_order.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -40,10 +41,6 @@ static bool has_files(const char* dir) {
 
 /* ---- Zip archives ------------------------------------------------------------- */
 
-static uint32_t le16(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8); }
-
-static uint32_t le32(const uint8_t* p) { return le16(p) | (le16(p + 2) << 16); }
-
 /* Returns the data of the first entry in the zip `zip` whose file name is
  * `name`, in any folder and in any case. The entry must be stored or
  * deflated. Returns NULL when there is no such entry. */
@@ -52,21 +49,22 @@ static uint8_t* zip_entry(const uint8_t* zip, size_t size, const char* name, siz
 	/* Find the end of central directory record. A comment of up to 64 KiB can
 	 * follow it. */
 	size_t end = size >= 22 ? size - 22 : 0;
-	while (size >= 22 && le32(zip + end) != 0x06054b50) {
+	while (size >= 22 && Aeron_ReadU32Le(zip + end) != 0x06054b50) {
 		if (end == 0 || size - end > 22 + 65535)
 			return NULL;
 		--end;
 	}
 	if (size < 22)
 		return NULL;
-	const size_t entries = le16(zip + end + 10);
-	size_t at = le32(zip + end + 16);
-	for (size_t i = 0; i < entries && at + 46 <= size && le32(zip + at) == 0x02014b50; ++i) {
-		const uint32_t method = le16(zip + at + 10), packed = le32(zip + at + 20),
-					   unpacked = le32(zip + at + 24);
-		const size_t name_len = le16(zip + at + 28),
-					 next = at + 46 + name_len + le16(zip + at + 30) + le16(zip + at + 32);
-		const size_t local = le32(zip + at + 42);
+	const size_t entries = Aeron_ReadU16Le(zip + end + 10);
+	size_t at = Aeron_ReadU32Le(zip + end + 16);
+	for (size_t i = 0; i < entries && at + 46 <= size && Aeron_ReadU32Le(zip + at) == 0x02014b50; ++i) {
+		const uint32_t method = Aeron_ReadU16Le(zip + at + 10), packed = Aeron_ReadU32Le(zip + at + 20),
+					   unpacked = Aeron_ReadU32Le(zip + at + 24);
+		const size_t name_len = Aeron_ReadU16Le(zip + at + 28),
+					 next =
+						 at + 46 + name_len + Aeron_ReadU16Le(zip + at + 30) + Aeron_ReadU16Le(zip + at + 32);
+		const size_t local = Aeron_ReadU32Le(zip + at + 42);
 		if (at + 46 + name_len > size)
 			return NULL;
 		/* The file name, after its last '/' or '\'. */
@@ -79,9 +77,10 @@ static uint8_t* zip_entry(const uint8_t* zip, size_t size, const char* name, siz
 		if (name_len - start != strlen(name) || strncasecmp(entry + start, name, name_len - start) != 0)
 			continue;
 		/* XWAU can't read an entry without a local header either. */
-		if (local + 30 > size || le32(zip + local) != 0x04034b50)
+		if (local + 30 > size || Aeron_ReadU32Le(zip + local) != 0x04034b50)
 			break;
-		const size_t data = local + 30 + le16(zip + local + 26) + le16(zip + local + 28);
+		const size_t data =
+			local + 30 + Aeron_ReadU16Le(zip + local + 26) + Aeron_ReadU16Le(zip + local + 28);
 		if (data + packed > size) {
 			Report(label, "%s is damaged: the entry of %s goes past the end of the file", path, name);
 			break;

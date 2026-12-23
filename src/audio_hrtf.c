@@ -1,4 +1,5 @@
 #include "audio_hrtf.h"
+#include "aeron/byte_order.h"
 
 #include <SDL3/SDL.h>
 
@@ -67,14 +68,13 @@ static int Hrtf_Has(const HrtfReader* r, size_t bytes) { return r->size - r->pos
 static unsigned Hrtf_U8(HrtfReader* r) { return r->data[r->pos++]; }
 
 static unsigned Hrtf_U16(HrtfReader* r) {
-	unsigned v = (unsigned)r->data[r->pos] | (unsigned)r->data[r->pos + 1] << 8;
+	const unsigned v = Aeron_ReadU16Le(r->data + r->pos);
 	r->pos += 2;
 	return v;
 }
 
 static uint32_t Hrtf_U32(HrtfReader* r) {
-	uint32_t v = (uint32_t)r->data[r->pos] | (uint32_t)r->data[r->pos + 1] << 8 |
-				 (uint32_t)r->data[r->pos + 2] << 16 | (uint32_t)r->data[r->pos + 3] << 24;
+	const uint32_t v = Aeron_ReadU32Le(r->data + r->pos);
 	r->pos += 4;
 	return v;
 }

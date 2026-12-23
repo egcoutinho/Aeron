@@ -1,4 +1,5 @@
 #include "xwau_game_tables.h"
+#include "aeron/byte_order.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,24 +69,18 @@ typedef struct Image {
 	unsigned sectionCount;
 } Image;
 
-static uint32_t read_u32(const uint8_t* p) {
-	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
-static uint16_t read_u16(const uint8_t* p) { return (uint16_t)(p[0] | p[1] << 8); }
-
 static bool image_open(const uint8_t* data, size_t size, Image* image) {
 	if (size < 0x40 || data[0] != 'M' || data[1] != 'Z')
 		return false;
-	const uint32_t pe = read_u32(data + 0x3C);
+	const uint32_t pe = Aeron_ReadU32Le(data + 0x3C);
 	if (pe > size - 24 || memcmp(data + pe, "PE\0\0", 4) != 0)
 		return false;
-	const unsigned optional_size = read_u16(data + pe + 20);
+	const unsigned optional_size = Aeron_ReadU16Le(data + pe + 20);
 	image->data = data;
 	image->size = size;
-	image->sectionCount = read_u16(data + pe + 6);
+	image->sectionCount = Aeron_ReadU16Le(data + pe + 6);
 	image->sectionTable = pe + 24 + optional_size;
-	image->base = optional_size >= 32 ? read_u32(data + pe + 24 + 28) : IMAGE_BASE;
+	image->base = optional_size >= 32 ? Aeron_ReadU32Le(data + pe + 24 + 28) : IMAGE_BASE;
 	return image->sectionTable + 40 * (size_t)image->sectionCount <= size;
 }
 
@@ -97,9 +92,9 @@ static const uint8_t* image_at(const Image* image, uint32_t address, size_t size
 	const uint32_t rva = address - image->base;
 	for (unsigned i = 0; i < image->sectionCount; ++i) {
 		const uint8_t* section = image->data + image->sectionTable + 40 * (size_t)i;
-		const uint32_t start = read_u32(section + 12);
-		const uint32_t raw_size = read_u32(section + 16);
-		const uint32_t raw = read_u32(section + 20);
+		const uint32_t start = Aeron_ReadU32Le(section + 12);
+		const uint32_t raw_size = Aeron_ReadU32Le(section + 16);
+		const uint32_t raw = Aeron_ReadU32Le(section + 20);
 		if (rva >= start && rva - start + size <= raw_size &&
 			(size_t)raw + (rva - start) + size <= image->size)
 			return image->data + raw + (rva - start);
@@ -263,8 +258,8 @@ static bool read_sound_switch(const Image* image, const char* exe, int index, Xw
 			cases = tables->soundCases[index][i] + 1u;
 	tables->soundJumpSize[index] = 4 * (size_t)cases;
 	tables->soundJumps[index] = malloc(tables->soundJumpSize[index]);
-	return tables->soundJumps[index] && read_table(image, exe, read_u32(jump + 3), tables->soundJumps[index],
-												   tables->soundJumpSize[index]);
+	return tables->soundJumps[index] && read_table(image, exe, Aeron_ReadU32Le(jump + 3),
+												   tables->soundJumps[index], tables->soundJumpSize[index]);
 }
 
 static XwauGameTables* load_files(XwauGameExe* exe, const char* flight_models);
@@ -327,7 +322,7 @@ static XwauGameTables* load_files(XwauGameExe* exe, const char* flight_models) {
 		ok = read_sound_switch(image, path, i, tables);
 	if (ok)
 		for (int i = 0; i < XWAU_GAME_CRAFT_TYPES; ++i)
-			tables->craft[i] = read_u16(craft + 2 * i);
+			tables->craft[i] = Aeron_ReadU16Le(craft + 2 * i);
 	ok = ok && read_lists(flight_models, tables);
 	if (!ok) {
 		XwauGameTables_Free(tables);
@@ -353,10 +348,10 @@ XwauGameType XwauGameTables_Type(const XwauGameTables* tables, int object_type) 
 							b[1],
 							b[2],
 							b[3],
-							read_u16(b + 16),
-							(int16_t)read_u16(b + 18),
-							read_u16(b + 20),
-							read_u16(b + 22) };
+							Aeron_ReadU16Le(b + 16),
+							(int16_t)Aeron_ReadU16Le(b + 18),
+							Aeron_ReadU16Le(b + 20),
+							Aeron_ReadU16Le(b + 22) };
 }
 
 bool XwauGameType_HasRow(const XwauGameType* type) {

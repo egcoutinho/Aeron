@@ -27,7 +27,8 @@ target_link_libraries(aeron_yaml_json PUBLIC aeron_yaml aeron_cjson)
 
 # Reads the JSON of a .gltf, or the JSON chunk of a .glb (gltf_json.h).
 add_library(aeron_gltf_json STATIC gltf_json.c)
-target_include_directories(aeron_gltf_json PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(aeron_gltf_json PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
 
 # The canonical written form of the effect library files (effect_files.h):
 # the cooker and opt2gltf write them.

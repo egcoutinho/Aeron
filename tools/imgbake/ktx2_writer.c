@@ -3,6 +3,7 @@
  */
 
 #include "ktx2_writer.h"
+#include "aeron/byte_order.h"
 #include "aeron/image.h"
 #include "bc5_codec.h"
 #include "bc7_codec.h"
@@ -81,18 +82,6 @@ static const uint8_t kKtx2Magic[12] = {
 #define VK_FORMAT_BC6H_SFLOAT_BLOCK 144
 #define VK_FORMAT_BC7_UNORM_BLOCK 145
 #define VK_FORMAT_BC7_SRGB_BLOCK 146
-
-static void wr_u32(uint8_t* p, uint32_t v) {
-	p[0] = (uint8_t)(v & 0xFFu);
-	p[1] = (uint8_t)((v >> 8) & 0xFFu);
-	p[2] = (uint8_t)((v >> 16) & 0xFFu);
-	p[3] = (uint8_t)((v >> 24) & 0xFFu);
-}
-
-static void wr_u64(uint8_t* p, uint64_t v) {
-	wr_u32(p, (uint32_t)(v & 0xFFFFFFFFu));
-	wr_u32(p + 4, (uint32_t)(v >> 32));
-}
 
 /* Round n up to the nearest multiple of `align`. align must be >= 1. */
 static size_t align_up(size_t n, size_t align) { return ((n + align - 1) / align) * align; }
@@ -202,10 +191,10 @@ static size_t write_data_format_descriptor(uint8_t* out, uint32_t vk, bool premu
 	if (!out)
 		return 4 + block;
 	memset(out, 0, 4 + block);
-	wr_u32(out, (uint32_t)(4 + block));
+	Aeron_WriteU32Le(out, (uint32_t)(4 + block));
 	uint8_t* b = out + 4;
-	wr_u32(b + 0, 0); /* vendor Khronos, basic descriptor type */
-	wr_u32(b + 4, KHR_DF_VERSION_1_3 | (uint32_t)block << 16);
+	Aeron_WriteU32Le(b + 0, 0); /* vendor Khronos, basic descriptor type */
+	Aeron_WriteU32Le(b + 4, KHR_DF_VERSION_1_3 | (uint32_t)block << 16);
 	b[8] = model;
 	b[9] = KHR_DF_PRIMARIES_BT709;
 	b[10] = srgb ? KHR_DF_TRANSFER_SRGB : KHR_DF_TRANSFER_LINEAR;
@@ -215,10 +204,10 @@ static size_t write_data_format_descriptor(uint8_t* out, uint32_t vk, bool premu
 	b[16] = (uint8_t)format_block_bytes(vk);
 	for (int s = 0; s < count; ++s) {
 		uint8_t* q = b + KHR_DF_BASIC_HEADER_BYTES + (size_t)s * KHR_DF_SAMPLE_BYTES;
-		wr_u32(q, samples[s].bit_offset | (uint32_t)samples[s].bit_length << 16 |
-					  (uint32_t)samples[s].channel << 24);
-		wr_u32(q + 8, samples[s].lower);
-		wr_u32(q + 12, samples[s].upper);
+		Aeron_WriteU32Le(q, samples[s].bit_offset | (uint32_t)samples[s].bit_length << 16 |
+								(uint32_t)samples[s].channel << 24);
+		Aeron_WriteU32Le(q + 8, samples[s].lower);
+		Aeron_WriteU32Le(q + 12, samples[s].upper);
 	}
 	return 4 + block;
 }
@@ -379,30 +368,30 @@ static uint8_t* build_ktx2_buf(uint32_t vkFormat, int face_count, int layer_coun
 
 	/* Header at offset 12. Field order from the spec. */
 	uint8_t* h = buf + 12;
-	wr_u32(h + 0, vkFormat);
-	wr_u32(h + 4, 1);                           /* typeSize */
-	wr_u32(h + 8, (uint32_t)levels[0].width);   /* pixelWidth */
-	wr_u32(h + 12, (uint32_t)levels[0].height); /* pixelHeight */
-	wr_u32(h + 16, 0);                          /* pixelDepth (2D / cube) */
-	wr_u32(h + 20, (uint32_t)layer_count);      /* layerCount */
-	wr_u32(h + 24, (uint32_t)face_count);       /* faceCount (1 or 6) */
-	wr_u32(h + 28, (uint32_t)level_count);      /* levelCount */
-	wr_u32(h + 32, zstd ? 2u : 0u);             /* supercompressionScheme */
-	wr_u32(h + 36, (uint32_t)dfd_offset);       /* dfdByteOffset */
-	wr_u32(h + 40, (uint32_t)dfd_size);         /* dfdByteLength */
-	wr_u32(h + 44, 0);                          /* kvdByteOffset */
-	wr_u32(h + 48, 0);                          /* kvdByteLength */
-	wr_u64(h + 52, 0);                          /* sgdByteOffset */
-	wr_u64(h + 60, 0);                          /* sgdByteLength */
+	Aeron_WriteU32Le(h + 0, vkFormat);
+	Aeron_WriteU32Le(h + 4, 1);                           /* typeSize */
+	Aeron_WriteU32Le(h + 8, (uint32_t)levels[0].width);   /* pixelWidth */
+	Aeron_WriteU32Le(h + 12, (uint32_t)levels[0].height); /* pixelHeight */
+	Aeron_WriteU32Le(h + 16, 0);                          /* pixelDepth (2D / cube) */
+	Aeron_WriteU32Le(h + 20, (uint32_t)layer_count);      /* layerCount */
+	Aeron_WriteU32Le(h + 24, (uint32_t)face_count);       /* faceCount (1 or 6) */
+	Aeron_WriteU32Le(h + 28, (uint32_t)level_count);      /* levelCount */
+	Aeron_WriteU32Le(h + 32, zstd ? 2u : 0u);             /* supercompressionScheme */
+	Aeron_WriteU32Le(h + 36, (uint32_t)dfd_offset);       /* dfdByteOffset */
+	Aeron_WriteU32Le(h + 40, (uint32_t)dfd_size);         /* dfdByteLength */
+	Aeron_WriteU32Le(h + 44, 0);                          /* kvdByteOffset */
+	Aeron_WriteU32Le(h + 48, 0);                          /* kvdByteLength */
+	Aeron_WriteU64Le(h + 52, 0);                          /* sgdByteOffset */
+	Aeron_WriteU64Le(h + 60, 0);                          /* sgdByteLength */
 
 	/* Level index — byteLength is the on-disk (encoded) size,
 	 * uncompressedByteLength stays the original. They're equal for
 	 * scheme=0 and differ for scheme=2. */
 	for (int i = 0; i < level_count; i++) {
 		uint8_t* li = buf + 80 + i * 24u;
-		wr_u64(li + 0, (uint64_t)level_offset[i]);
-		wr_u64(li + 8, (uint64_t)encoded_sz[i]);
-		wr_u64(li + 16, (uint64_t)levels[i].size);
+		Aeron_WriteU64Le(li + 0, (uint64_t)level_offset[i]);
+		Aeron_WriteU64Le(li + 8, (uint64_t)encoded_sz[i]);
+		Aeron_WriteU64Le(li + 16, (uint64_t)levels[i].size);
 	}
 
 	write_data_format_descriptor(buf + dfd_offset, vkFormat, premultiplied);

@@ -1,13 +1,10 @@
 #include "gltf_json.h"
+#include "aeron/byte_order.h"
 
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-static uint32_t read_u32(const unsigned char* in) {
-	return (uint32_t)in[0] | (uint32_t)in[1] << 8 | (uint32_t)in[2] << 16 | (uint32_t)in[3] << 24;
-}
 
 /* Reads `length` bytes from the current position of `f`, 0-terminated. */
 static char* read_text(FILE* f, size_t length) {
@@ -31,8 +28,9 @@ char* GltfJson_Read(const char* path, size_t* size) {
 	const size_t read = fread(header, 1, sizeof header, f);
 	if (read >= 4 && memcmp(header, "glTF", 4) == 0) {
 		/* A GLB starts with a header, then the JSON chunk's length and type. */
-		if (read == sizeof header && read_u32(header + 4) == 2 && memcmp(header + 16, "JSON", 4) == 0) {
-			*size = read_u32(header + 12);
+		if (read == sizeof header && Aeron_ReadU32Le(header + 4) == 2 &&
+			memcmp(header + 16, "JSON", 4) == 0) {
+			*size = Aeron_ReadU32Le(header + 12);
 			text = read_text(f, *size);
 		}
 	} else if (fseek(f, 0, SEEK_END) == 0) {

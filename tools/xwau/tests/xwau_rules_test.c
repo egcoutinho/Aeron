@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "aeron/byte_order.h"
 #include "classic_radiance.h"
 #include "envmap.h"
 #include "opt.h"
@@ -1347,14 +1348,9 @@ static unsigned char* fake_at(FakeExe* exe, unsigned address) {
 	return NULL;
 }
 
-static void put16(unsigned char* p, unsigned value) {
-	p[0] = (unsigned char)value;
-	p[1] = (unsigned char)(value >> 8);
-}
-
 static void put32(unsigned char* p, unsigned value) {
-	put16(p, value & 0xFFFF);
-	put16(p + 2, value >> 16);
+	Aeron_WriteU16Le(p, value & 0xFFFF);
+	Aeron_WriteU16Le(p + 2, value >> 16);
 }
 
 /* Writes the bytes at the addresses of the patches that become rules.
@@ -1443,19 +1439,19 @@ static void fake_classic_patches(FakeExe* exe, bool apply) {
 static void fake_projectiles(FakeExe* exe, const XwauProjectileTables* t) {
 	for (int i = 0; i < XWAU_GAME_PROJECTILE_TYPES; ++i) {
 		put32(fake_at(exe, 0x5B64B8 + 4 * (unsigned)i), (unsigned)t->damage[i]);
-		put16(fake_at(exe, 0x5B6528 + 2 * (unsigned)i), t->speed[i]);
-		put16(fake_at(exe, 0x5B6560 + 2 * (unsigned)i), t->lifetime_seconds[i]);
-		put16(fake_at(exe, 0x5B6598 + 2 * (unsigned)i), t->lifetime_fractions[i]);
-		put16(fake_at(exe, 0x5B65D0 + 2 * (unsigned)i), (unsigned)(uint16_t)t->launch_offset[i]);
+		Aeron_WriteU16Le(fake_at(exe, 0x5B6528 + 2 * (unsigned)i), t->speed[i]);
+		Aeron_WriteU16Le(fake_at(exe, 0x5B6560 + 2 * (unsigned)i), t->lifetime_seconds[i]);
+		Aeron_WriteU16Le(fake_at(exe, 0x5B6598 + 2 * (unsigned)i), t->lifetime_fractions[i]);
+		Aeron_WriteU16Le(fake_at(exe, 0x5B65D0 + 2 * (unsigned)i), (unsigned)(uint16_t)t->launch_offset[i]);
 		*fake_at(exe, 0x5B6608 + (unsigned)i) = t->warhead_class[i];
-		put16(fake_at(exe, 0x5B6628 + 2 * (unsigned)i), t->score[i]);
+		Aeron_WriteU16Le(fake_at(exe, 0x5B6628 + 2 * (unsigned)i), t->score[i]);
 		*fake_at(exe, 0x5B6660 + (unsigned)i) = t->side[i];
-		put16(fake_at(exe, 0x5B6680 + 2 * (unsigned)i), t->side_model[i]);
+		Aeron_WriteU16Le(fake_at(exe, 0x5B6680 + 2 * (unsigned)i), t->side_model[i]);
 		*fake_at(exe, 0x5B6770 + (unsigned)i) = t->homing_profile[i];
 	}
 	for (int i = 0; i < XWAU_GAME_HOMING_RATES; ++i) {
-		put16(fake_at(exe, 0x5B6790 + 2 * (unsigned)i), t->homing_turn_rates[i]);
-		put16(fake_at(exe, 0x5B67E8 + 2 * (unsigned)i), t->homing_speed_rates[i]);
+		Aeron_WriteU16Le(fake_at(exe, 0x5B6790 + 2 * (unsigned)i), t->homing_turn_rates[i]);
+		Aeron_WriteU16Le(fake_at(exe, 0x5B67E8 + 2 * (unsigned)i), t->homing_speed_rates[i]);
 	}
 }
 
@@ -1469,8 +1465,8 @@ static void fake_exe_init(FakeExe* exe) {
 	d[1] = 'Z';
 	put32(d + 0x3C, 0x40);
 	memcpy(d + 0x40, "PE\0\0", 4);
-	put16(d + 0x40 + 6, (unsigned)FAKE_SECTIONS);
-	put16(d + 0x40 + 20, 224);
+	Aeron_WriteU16Le(d + 0x40 + 6, (unsigned)FAKE_SECTIONS);
+	Aeron_WriteU16Le(d + 0x40 + 20, 224);
 	put32(d + 0x40 + 24 + 28, 0x400000);
 	size_t raw = 0x400;
 	for (size_t i = 0; i < FAKE_SECTIONS; ++i) {
@@ -1500,7 +1496,7 @@ static void fake_exe_init(FakeExe* exe) {
 	fake_at(exe, 0x41C6BF)[1] = 0x1E;
 	/* Every object type has no list row. */
 	for (int t = 0; t < 557; ++t)
-		put16(fake_at(exe, 0x5FB240 + 24 * t + 20), 0xFFFF);
+		Aeron_WriteU16Le(fake_at(exe, 0x5FB240 + 24 * t + 20), 0xFFFF);
 	fake_rule_patches(exe, false, false);
 	fake_classic_patches(exe, false);
 	fake_projectiles(exe, &kStockProjectiles);
@@ -1510,15 +1506,15 @@ static void fake_exe_init(FakeExe* exe) {
 static void fake_type(FakeExe* exe, int t, int row, int record) {
 	unsigned char* type = fake_at(exe, 0x5FB240 + 24 * t);
 	type[0] = 0x02;
-	put16(type + 18, (unsigned)record);
-	put16(type + 20, 0);
-	put16(type + 22, (unsigned)row);
+	Aeron_WriteU16Le(type + 18, (unsigned)record);
+	Aeron_WriteU16Le(type + 20, 0);
+	Aeron_WriteU16Le(type + 22, (unsigned)row);
 }
 
 /* Gives object type `t` row `row` of Equipment0.LST and no craft record. */
 static void fake_equipment(FakeExe* exe, int t, int row) {
 	fake_type(exe, t, row, 0xFFFF);
-	put16(fake_at(exe, 0x5FB240 + 24 * t + 20), 1);
+	Aeron_WriteU16Le(fake_at(exe, 0x5FB240 + 24 * t + 20), 1);
 }
 
 static void fake_exe_write(FakeExe* exe, const char* root) {
@@ -1583,8 +1579,8 @@ static void test_objects(const char* scratch) {
 		fake_type(&exes[i], 70, 2, 2);                       /* CorvetteExplode */
 		fake_type(&exes[i], 71, 3, 3);                       /* B-wing */
 		fake_at(&exes[i], 0x5FB240 + 24 * 71 + 1)[0] = 0x81; /* not in Death Star missions */
-		put16(fake_at(&exes[i], 0x5B0F70 + 2 * 7), 2);
-		put16(fake_at(&exes[i], 0x5B0F70 + 2 * 9), 70);
+		Aeron_WriteU16Le(fake_at(&exes[i], 0x5B0F70 + 2 * 7), 2);
+		Aeron_WriteU16Le(fake_at(&exes[i], 0x5B0F70 + 2 * 9), 70);
 		fake_equipment(&exes[i], 288, 1); /* two turbolasers on the same row */
 		fake_equipment(&exes[i], 297, 1);
 		fake_equipment(&exes[i], 280, 0); /* a laser that the mod doesn't change */
@@ -1601,13 +1597,13 @@ static void test_objects(const char* scratch) {
 	fake_at(m, 0x5FB240 + 24 * 307 + 1)[0] = 0x09;
 	fake_type(m, 33, 2, 32); /* a new craft in a free slot, on the renamed row */
 	fake_type(m, 34, 4, 33); /* a free slot on a row that the list doesn't have */
-	put16(fake_at(m, 0x5B0F70 + 2 * 200), 33);
-	put16(fake_at(m, 0x5B0F70 + 2 * 201), 34);
+	Aeron_WriteU16Le(fake_at(m, 0x5B0F70 + 2 * 200), 33);
+	Aeron_WriteU16Le(fake_at(m, 0x5B0F70 + 2 * 201), 34);
 	put32(fake_at(m, 0x5BB480 + 987 * 0 + 21), 999); /* the X-wing's hull */
-	put16(fake_at(m, 0x5FB240 + 24 * 71 + 16), 0x843);
-	put16(fake_at(m, 0x5BB480 + 987 * 3 + 306), 280); /* the B-wing's first laser group */
+	Aeron_WriteU16Le(fake_at(m, 0x5FB240 + 24 * 71 + 16), 0x843);
+	Aeron_WriteU16Le(fake_at(m, 0x5BB480 + 987 * 3 + 306), 280); /* the B-wing's first laser group */
 	put32(fake_at(m, 0x5BB480 + 987 * 3 + 324), 1000);
-	put16(fake_at(m, 0x5BB480 + 987 * 1 + 306), 282); /* the TIE Advanced x1's first laser group */
+	Aeron_WriteU16Le(fake_at(m, 0x5BB480 + 987 * 1 + 306), 282); /* the TIE Advanced x1's first laser group */
 	fake_at(m, 0x5BB480 + 987 * 1 + 318)[0] = 2;
 	memcpy(fake_at(m, 0x5BB480 + 987 * 1 + 50), "TieAdvancedX1", 13);
 	static const unsigned cases[4] = { 0x43D458, 0x43D4F8, 0x43DCC4, 0x459678 };
@@ -2194,7 +2190,7 @@ static void test_mission_tie(const char* scratch) {
 	FakeExe exe;
 	fake_exe_init(&exe);
 	for (int c = 1; c <= 3; ++c)
-		put16(fake_at(&exe, 0x5B0F70 + 2 * c), (unsigned)(10 + c));
+		Aeron_WriteU16Le(fake_at(&exe, 0x5B0F70 + 2 * c), (unsigned)(10 + c));
 	fake_exe_write(&exe, game);
 	snprintf(path, sizeof path, "%s/FlightModels", game);
 	MakeDirs(path);
@@ -2680,7 +2676,7 @@ static void test_craft_names(const char* scratch) {
 	fake_exe_init(&exe);
 	fake_type(&exe, 10, 0, 70);
 	fake_type(&exe, 11, 1, 71);
-	put16(fake_at(&exe, 0x5B0F70 + 2 * 26), 10);
+	Aeron_WriteU16Le(fake_at(&exe, 0x5B0F70 + 2 * 26), 10);
 	fake_exe_write(&exe, game);
 	const char* const files[][2] = {
 		{ "FlightModels/Spacecraft0.LST",
@@ -2745,9 +2741,9 @@ static void test_front_planet(const char* scratch) {
 	/* A DAT with groups 15010 (one image) and 15011 (none): the file header,
 	   4 bytes, then a 12-byte header for each group. */
 	uint8_t dat[22 + 2 * 12] = { 0x57, 0x23, 0x06, 0x57, 0x56, 0x23, 0x02, 0x56, 0, 0, 2 };
-	put16(dat + 22, 15010);
-	put16(dat + 24, 1);
-	put16(dat + 34, 15011);
+	Aeron_WriteU16Le(dat + 22, 15010);
+	Aeron_WriteU16Le(dat + 24, 1);
+	Aeron_WriteU16Le(dat + 34, 15011);
 	snprintf(path, sizeof path, "%s/Resdata/FrontPlanet.dat", game);
 	FILE* f = fopen(path, "wb");
 	check(f && fwrite(dat, 1, sizeof dat, f) == sizeof dat && fclose(f) == 0, "front planet: DAT written");
@@ -3002,7 +2998,7 @@ static void test_exe_patches(const char* scratch) {
 /* Writes `count` int16 values at `address` of the fake exe. */
 static void fake_int16s(FakeExe* exe, unsigned address, const int16_t* values, size_t count) {
 	for (size_t i = 0; i < count; ++i)
-		put16(fake_at(exe, address + 2 * (unsigned)i), (unsigned)(uint16_t)values[i]);
+		Aeron_WriteU16Le(fake_at(exe, address + 2 * (unsigned)i), (unsigned)(uint16_t)values[i]);
 }
 
 static void test_formations(const char* scratch) {

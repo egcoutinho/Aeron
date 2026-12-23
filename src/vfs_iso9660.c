@@ -1,4 +1,5 @@
 #include "vfs_iso9660.h"
+#include "aeron/byte_order.h"
 
 #include "internal.h"
 
@@ -56,17 +57,8 @@ typedef struct AeronIsoFile {
 	size_t cached_sector_count;
 } AeronIsoFile;
 
-static uint16_t iso_le16(const uint8_t* value) {
-	return (uint16_t)value[0] | (uint16_t)((uint16_t)value[1] << 8);
-}
-
 static uint16_t iso_be16(const uint8_t* value) {
 	return (uint16_t)((uint16_t)value[0] << 8) | (uint16_t)value[1];
-}
-
-static uint32_t iso_le32(const uint8_t* value) {
-	return (uint32_t)value[0] | ((uint32_t)value[1] << 8) | ((uint32_t)value[2] << 16) |
-		   ((uint32_t)value[3] << 24);
 }
 
 static uint32_t iso_be32(const uint8_t* value) {
@@ -419,11 +411,11 @@ static int iso_extent_valid(const AeronIso9660* iso, uint32_t extent, uint32_t s
 }
 
 static int iso_record_values(const uint8_t* record, size_t record_size, uint32_t* extent, uint32_t* size) {
-	if (record_size < 34 || record[1] != 0 || iso_le32(record + 2) != iso_be32(record + 6) ||
-		iso_le32(record + 10) != iso_be32(record + 14))
+	if (record_size < 34 || record[1] != 0 || Aeron_ReadU32Le(record + 2) != iso_be32(record + 6) ||
+		Aeron_ReadU32Le(record + 10) != iso_be32(record + 14))
 		return 0;
-	*extent = iso_le32(record + 2);
-	*size = iso_le32(record + 10);
+	*extent = Aeron_ReadU32Le(record + 2);
+	*size = Aeron_ReadU32Le(record + 10);
 	return 1;
 }
 
@@ -549,13 +541,13 @@ static int iso_parse_volume(AeronIso9660* iso, SDL_IOStream* stream) {
 		if (descriptor[0] == 255)
 			break;
 	}
-	if (!found_primary || iso_le32(descriptor + 80) != iso_be32(descriptor + 84) ||
-		iso_le16(descriptor + 128) != iso_be16(descriptor + 130) ||
-		iso_le16(descriptor + 128) != ISO_LOGICAL_SECTOR_SIZE) {
+	if (!found_primary || Aeron_ReadU32Le(descriptor + 80) != iso_be32(descriptor + 84) ||
+		Aeron_ReadU16Le(descriptor + 128) != iso_be16(descriptor + 130) ||
+		Aeron_ReadU16Le(descriptor + 128) != ISO_LOGICAL_SECTOR_SIZE) {
 		SDL_SetError("disc image has an unsupported ISO9660 primary volume descriptor");
 		return 0;
 	}
-	iso->volume_sectors = iso_le32(descriptor + 80);
+	iso->volume_sectors = Aeron_ReadU32Le(descriptor + 80);
 	const uint64_t available_sectors =
 		(iso->source.image_size - iso->source.track_offset) / iso->source.physical_sector_size;
 	if (iso->volume_sectors == 0 || iso->volume_sectors > available_sectors) {

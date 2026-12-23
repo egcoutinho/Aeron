@@ -1,4 +1,5 @@
 #include "aeron/collision/face_bvh.h"
+#include "aeron/byte_order.h"
 
 #define XXH_INLINE_ALL
 #include "xxhash.h"
@@ -292,30 +293,6 @@ AeronFaceBvh* AeronFaceBvh_Clone(const AeronFaceBvh* bvh) {
 
 /* ===== Hashing ======================================================= */
 
-static void put_u32(uint8_t* out, uint32_t value) {
-	out[0] = (uint8_t)value;
-	out[1] = (uint8_t)(value >> 8);
-	out[2] = (uint8_t)(value >> 16);
-	out[3] = (uint8_t)(value >> 24);
-}
-
-static void put_f32(uint8_t* out, float value) {
-	uint32_t bits;
-	memcpy(&bits, &value, sizeof bits);
-	put_u32(out, bits);
-}
-
-static uint32_t get_u32(const uint8_t* in) {
-	return (uint32_t)in[0] | (uint32_t)in[1] << 8 | (uint32_t)in[2] << 16 | (uint32_t)in[3] << 24;
-}
-
-static float get_f32(const uint8_t* in) {
-	const uint32_t bits = get_u32(in);
-	float value;
-	memcpy(&value, &bits, sizeof value);
-	return value;
-}
-
 /* Hashes the counts, positions and triangle indices in little-endian order,
  * staging them through a fixed buffer. */
 static uint64_t geometry_hash(const AeronFaceBvhGeometry* geometry, uint32_t second_count) {
@@ -324,7 +301,7 @@ static uint64_t geometry_hash(const AeronFaceBvhGeometry* geometry, uint32_t sec
 	uint8_t buffer[CHUNK * 12];
 	XXH64_state_t state;
 	XXH64_reset(&state, 0);
-	put_u32(buffer, geometry->position_count);
+	Aeron_WriteU32Le(buffer, geometry->position_count);
 	XXH64_update(&state, buffer, 4);
 	for (uint32_t first = 0; first < geometry->position_count; first += CHUNK) {
 		const uint32_t count =
@@ -332,11 +309,11 @@ static uint64_t geometry_hash(const AeronFaceBvhGeometry* geometry, uint32_t sec
 		for (uint32_t index = 0; index < count; ++index) {
 			const float* position = geometry_position(geometry, first + index);
 			for (int axis = 0; axis < 3; ++axis)
-				put_f32(buffer + index * 12 + axis * 4, position[axis]);
+				Aeron_WriteF32Le(buffer + index * 12 + axis * 4, position[axis]);
 		}
 		XXH64_update(&state, buffer, (size_t)count * 12);
 	}
-	put_u32(buffer, second_count);
+	Aeron_WriteU32Le(buffer, second_count);
 	XXH64_update(&state, buffer, 4);
 	for (uint32_t first = 0; first < geometry->triangle_count; first += CHUNK) {
 		const uint32_t count =
@@ -344,7 +321,7 @@ static uint64_t geometry_hash(const AeronFaceBvhGeometry* geometry, uint32_t sec
 		for (uint32_t index = 0; index < count; ++index) {
 			const uint32_t* triangle = geometry_triangle(geometry, first + index);
 			for (int corner = 0; corner < 3; ++corner)
-				put_u32(buffer + index * 12 + corner * 4, triangle[corner]);
+				Aeron_WriteU32Le(buffer + index * 12 + corner * 4, triangle[corner]);
 		}
 		XXH64_update(&state, buffer, (size_t)count * 12);
 	}
@@ -375,27 +352,27 @@ bool AeronFaceBvh_WriteCooked(const AeronFaceBvh* bvh, uint32_t unique_vertex_co
 	if (!out)
 		return false;
 	uint8_t* cursor = out;
-	put_u32(cursor + 0, AERON_FACE_BVH_COOKED_VERSION);
-	put_u32(cursor + 4, bvh->face_count);
-	put_u32(cursor + 8, unique_vertex_count);
-	put_u32(cursor + 12, bvh->node_count);
-	put_u32(cursor + 16, sample_count);
+	Aeron_WriteU32Le(cursor + 0, AERON_FACE_BVH_COOKED_VERSION);
+	Aeron_WriteU32Le(cursor + 4, bvh->face_count);
+	Aeron_WriteU32Le(cursor + 8, unique_vertex_count);
+	Aeron_WriteU32Le(cursor + 12, bvh->node_count);
+	Aeron_WriteU32Le(cursor + 16, sample_count);
 	cursor += COOKED_HEADER_BYTES;
 	for (uint32_t index = 0; index < bvh->node_count; ++index) {
 		const AeronFaceBvhNode* node = &bvh->nodes[index];
 		for (int axis = 0; axis < 3; ++axis) {
-			put_f32(cursor + axis * 4, node->min[axis]);
-			put_f32(cursor + 12 + axis * 4, node->max[axis]);
+			Aeron_WriteF32Le(cursor + axis * 4, node->min[axis]);
+			Aeron_WriteF32Le(cursor + 12 + axis * 4, node->max[axis]);
 		}
-		put_f32(cursor + 24, node->max_inv_dominant);
-		put_u32(cursor + 28, node->first_or_child);
-		put_u32(cursor + 32, node->count);
+		Aeron_WriteF32Le(cursor + 24, node->max_inv_dominant);
+		Aeron_WriteU32Le(cursor + 28, node->first_or_child);
+		Aeron_WriteU32Le(cursor + 32, node->count);
 		cursor += COOKED_NODE_BYTES;
 	}
 	for (uint32_t index = 0; index < bvh->face_count; ++index, cursor += 4)
-		put_u32(cursor, bvh->face_order[index]);
+		Aeron_WriteU32Le(cursor, bvh->face_order[index]);
 	for (uint32_t index = 0; index < sample_count; ++index, cursor += 4)
-		put_u32(cursor, sample[index]);
+		Aeron_WriteU32Le(cursor, sample[index]);
 	*bytes = out;
 	*size = (size_t)total;
 	return true;
@@ -527,11 +504,11 @@ static bool load_cooked(const uint8_t* bytes, size_t size, uint64_t expected_has
 		return load_error(error, error_size, "invalid cooked BVH arguments");
 	if (size < COOKED_HEADER_BYTES)
 		return load_error(error, error_size, "cooked BVH is truncated");
-	const uint32_t version = get_u32(bytes + 0);
-	const uint32_t face_count = get_u32(bytes + 4);
-	const uint32_t vertex_count = get_u32(bytes + 8);
-	const uint32_t node_count = get_u32(bytes + 12);
-	const uint32_t sample_count = get_u32(bytes + 16);
+	const uint32_t version = Aeron_ReadU32Le(bytes + 0);
+	const uint32_t face_count = Aeron_ReadU32Le(bytes + 4);
+	const uint32_t vertex_count = Aeron_ReadU32Le(bytes + 8);
+	const uint32_t node_count = Aeron_ReadU32Le(bytes + 12);
+	const uint32_t sample_count = Aeron_ReadU32Le(bytes + 16);
 	if (version != AERON_FACE_BVH_COOKED_VERSION)
 		return load_error(error, error_size, "unsupported cooked BVH version");
 	const uint32_t expected_vertices = box_only ? geometry->position_count : unique_vertex_count;
@@ -568,17 +545,17 @@ static bool load_cooked(const uint8_t* bytes, size_t size, uint64_t expected_has
 	for (uint32_t index = 0; index < node_count; ++index, cursor += COOKED_NODE_BYTES) {
 		AeronFaceBvhNode* node = &bvh->nodes[index];
 		for (int axis = 0; axis < 3; ++axis) {
-			node->min[axis] = get_f32(cursor + axis * 4);
-			node->max[axis] = get_f32(cursor + 12 + axis * 4);
+			node->min[axis] = Aeron_ReadF32Le(cursor + axis * 4);
+			node->max[axis] = Aeron_ReadF32Le(cursor + 12 + axis * 4);
 		}
-		node->max_inv_dominant = get_f32(cursor + 24);
-		node->first_or_child = get_u32(cursor + 28);
-		node->count = get_u32(cursor + 32);
+		node->max_inv_dominant = Aeron_ReadF32Le(cursor + 24);
+		node->first_or_child = Aeron_ReadU32Le(cursor + 28);
+		node->count = Aeron_ReadU32Le(cursor + 32);
 	}
 	for (uint32_t index = 0; index < face_count; ++index, cursor += 4)
-		bvh->face_order[index] = get_u32(cursor);
+		bvh->face_order[index] = Aeron_ReadU32Le(cursor);
 	for (uint32_t index = 0; index < sample_count; ++index, cursor += 4)
-		sample[index] = get_u32(cursor);
+		sample[index] = Aeron_ReadU32Le(cursor);
 
 	if (!verify_tree(bvh, geometry, box_only, error, error_size))
 		goto fail;

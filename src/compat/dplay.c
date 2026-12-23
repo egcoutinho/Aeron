@@ -1,3 +1,4 @@
+#include "aeron/byte_order.h"
 #include "dplay_directory_internal.h"
 #include "dplay_internal.h"
 
@@ -83,8 +84,8 @@ static HRESULT AERON_DXAPI DpCreatePlayer(IDirectPlay2A* self, DPID* out, DPNAME
 		return DX_E_INVALIDARG;
 	if (g_dp.host)
 		return DpLocalControl(DP_CREATE_PLAYER, g_dp.local_id, 0, name, out);
-	DpWrite32(request.operation, DP_CREATE_PLAYER);
-	DpWrite32(request.player, g_dp.local_id);
+	Aeron_WriteU32Le(request.operation, DP_CREATE_PLAYER);
+	Aeron_WriteU32Le(request.player, g_dp.local_id);
 	strcpy(request.short_name, short_name);
 	strcpy(request.long_name, long_name);
 	return DpBeginOperation(DP_CONTROL, &request, sizeof(request), out);
@@ -132,8 +133,8 @@ static HRESULT AERON_DXAPI DpSetName(IDirectPlay2A* self, DPID player, DPNAME* n
 		return DpLocalControl(DP_RENAME_PLAYER, player, 0, name, NULL);
 	if (player != g_dp.local_id)
 		return DPERR_INVALIDPLAYER;
-	DpWrite32(request.operation, DP_RENAME_PLAYER);
-	DpWrite32(request.player, player);
+	Aeron_WriteU32Le(request.operation, DP_RENAME_PLAYER);
+	Aeron_WriteU32Le(request.player, player);
 	strcpy(request.short_name, name->lpszShortNameA);
 	strcpy(request.long_name, name->lpszLongNameA);
 	return DpBeginOperation(DP_CONTROL, &request, sizeof(request), NULL);
@@ -215,7 +216,7 @@ static HRESULT AERON_DXAPI DpReceive(IDirectPlay2A* self, DPID* from, DPID* to, 
 	*to = packet->to;
 	*size = packet->size;
 	memcpy(data, packet->bytes, packet->size);
-	if (control && DpRead32(packet->bytes) == DPSYS_SETPLAYERORGROUPNAME) {
+	if (control && Aeron_ReadU32Le(packet->bytes) == DPSYS_SETPLAYERORGROUPNAME) {
 		DPMSG_SETPLAYERORGROUPNAME message;
 		memcpy(&message, data, sizeof(message));
 		message.dpnName.lpszShortNameA = (char*)data + sizeof(message);
