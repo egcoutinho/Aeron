@@ -672,6 +672,7 @@ static void test_skyboxes(const char* scratch) {
 	make_cube_folder(game, "Delta", 6);
 	make_cube_folder(game, "Delta_overlay", 6);
 	make_cube_folder(game, "Rocks", 6);
+	make_cube_folder(game, "Epsilon", 6);
 	snprintf(dir, sizeof dir, "%s/Missions", game);
 	MakeDirs(dir);
 	snprintf(dir, sizeof dir, "%s/Missions", stock);
@@ -702,7 +703,9 @@ static void test_skyboxes(const char* scratch) {
 	}
 	/* m6 is only in the mod, and m7 is in neither. */
 	snprintf(path, sizeof path, "%s/Missions/m6.ini", game);
-	write_file(path, "[SkyBoxes]\nAllRegions = Effects\\CubeMaps\\Alpha\nAllRegionsAmbientMin = 0.03\n");
+	write_file(path, "[SkyBoxes]\nAllRegions = Effects\\CubeMaps\\Alpha\nAllRegionsAmbientMin = 0.7\n"
+					 "Region1 = Effects\\CubeMaps\\Alpha\nRegion1AmbientMin = 5\n"
+					 "Region2 = Effects\\CubeMaps\\Epsilon\nRegion2AmbientMin = -1\n");
 	snprintf(path, sizeof path, "%s/Missions/m6.tie", game);
 	write_file(path, "");
 	snprintf(path, sizeof path, "%s/Missions/m7.ini", game);
@@ -756,7 +759,8 @@ static void test_skyboxes(const char* scratch) {
 		check(strstr(m5, "\"0\": none\n") != NULL, "skyboxes: an overlay without a cube is left out");
 	}
 	if (m1 && m2 && m3 && m4) {
-		/* AmbientMin is compared with a classic light of brightness 1. */
+		/* An AmbientMin of 1 is as bright as a white surface that faces a classic
+		 * light of brightness 1. */
 		const float fill = 0.05f * CLASSIC_ILLUMINANCE / 3.14159265f;
 		char fill_line[100];
 		snprintf(fill_line, sizeof fill_line, "ambient_fill: [%g, %g, %g]", (double)fill, (double)fill,
@@ -766,8 +770,13 @@ static void test_skyboxes(const char* scratch) {
 		const float all_fill = 0.03f * CLASSIC_ILLUMINANCE / 3.14159265f;
 		snprintf(fill_line, sizeof fill_line, "ambient_fill: [%g, %g, %g]", (double)all_fill,
 				 (double)all_fill, (double)all_fill);
-		check(definition_has(text, "xwau.alpha", fill_line) && !strstr(text, "xwau.alpha.2"),
+		check(definition_has(text, "xwau.alpha", fill_line),
 			  "skyboxes: AllRegions values read as stof reads them, and AmbientInt is left out");
+		check(definition_has(text, "xwau.alpha.2", "ambient_fill: [3, 3, 3]") &&
+				  !strstr(text, "xwau.alpha.3"),
+			  "skyboxes: a high AmbientMin is limited, and limited values share an environment");
+		check(definition_has(text, "xwau.epsilon", "ambient_fill: [0, 0, 0]"),
+			  "skyboxes: a negative AmbientMin gives no fill");
 		check(
 			strstr(m1, "\"1\":\n          environment: xwau.alpha\n          rotation_degrees: [5, 0, 0]") &&
 				strstr(m1, "\"0\":\n          environment: xwau.beta\n          backdrops: keep\n"

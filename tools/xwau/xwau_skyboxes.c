@@ -29,10 +29,15 @@
  * backdrops that are not suns (PBRAddCommon.h), and its missions are tuned
  * for that. */
 #define SKY_BACKDROP_LIGHT_SCALE 0.25f
-/* Radiance in W/m^2/sr of an ambient fill of 1. XWAU compares AmbientMin
- * with a light of brightness 1, so a fill of 1 is as bright as a white
- * surface that faces a classic light of brightness 1. */
+/* The importer multiplies AmbientMin by this to get the ambient_fill in
+ * W/m^2/sr. An AmbientMin of 1 is then as bright as a white surface that
+ * faces a classic light of brightness 1. */
 #define SKY_FILL_RADIANCE (CLASSIC_ILLUMINANCE / SKY_PI)
+/* The importer limits the ambient_fill to this, in W/m^2/sr. A higher fill
+ * would hide the light of the sky, and the models wouldn't take its colour.
+ * Keep this equal to lighting.ambient_* in the game's remaster/config.yaml,
+ * which lights the regions without an environment. */
+#define SKY_FILL_MAX 3.0f
 
 static const char* const kMissionDirs[] = { "Missions", "Melee", "Combat" };
 
@@ -117,7 +122,7 @@ typedef struct SkyFolder {
 
 typedef struct SkyDefinition {
 	size_t folder;
-	float ambient_min;
+	float ambient_fill;
 	long overlay;              /* overlay folder, or -1 */
 	float overlay_rotation[3]; /* XWAU angles */
 	char name[64];
@@ -294,18 +299,18 @@ static long folder_index(SkyState* st, const char* found, bool overlay, const ch
 	return (long)st->folder_count++;
 }
 
-/* Returns the index of the environment for a cube folder, its values and
- * its overlay, and adds it when it is new. The first one is named
+/* Returns the index of the environment with this cube folder, ambient fill
+ * and overlay, and adds it when it is new. The first one is named
  * xwau.<folder>, or xwau.<folder>.<overlay> with an overlay. The next ones
  * with the same name get .2, .3 and so on. */
-static long definition_index(SkyState* st, size_t folder, float ambient_min, long overlay,
+static long definition_index(SkyState* st, size_t folder, float ambient_fill, long overlay,
 							 const float overlay_rotation[3], const char* base) {
 	size_t same_name = 0;
 	for (size_t i = 0; i < st->definition_count; ++i) {
 		const SkyDefinition* d = &st->definitions[i];
 		if (d->folder != folder || d->overlay != overlay)
 			continue;
-		if (d->ambient_min == ambient_min &&
+		if (d->ambient_fill == ambient_fill &&
 			(overlay < 0 || memcmp(d->overlay_rotation, overlay_rotation, sizeof d->overlay_rotation) == 0))
 			return (long)i;
 		++same_name;
@@ -323,7 +328,7 @@ static long definition_index(SkyState* st, size_t folder, float ambient_min, lon
 		return SKY_NO_MEMORY;
 	SkyDefinition* d = &st->definitions[st->definition_count];
 	d->folder = folder;
-	d->ambient_min = ambient_min;
+	d->ambient_fill = ambient_fill;
 	d->overlay = overlay;
 	memcpy(d->overlay_rotation, overlay_rotation, sizeof d->overlay_rotation);
 	snprintf(d->name, sizeof d->name, "%s", name);
@@ -370,8 +375,9 @@ static bool read_region(SkyState* st, const XwauLines* lines, int r, const SkyAl
 		return true;
 	}
 	const char* prefix = own ? key : "AllRegions";
-	/* The importer doesn't convert these. The sky lights the models at full
-	 * strength, and the environment has no place for the others. */
+	/* The importer doesn't convert these. Every sky lights the models with the
+	 * same strength (SKY_LIGHT_STRENGTH), and with its own images instead of
+	 * the Illum ones. */
 	static const char* const kNotImported[] = { "Specular", "AmbientInt", "Illum" };
 	for (size_t k = 0; k < sizeof kNotImported / sizeof kNotImported[0]; ++k) {
 		char value[600];
@@ -382,6 +388,8 @@ static bool read_region(SkyState* st, const XwauLines* lines, int r, const SkyAl
 	}
 	snprintf(name, sizeof name, "%sAmbientMin", prefix);
 	const float ambient_min = sky_float(lines, name, 0.01f);
+	const float ambient_fill =
+		ambient_min > 0.0f ? fminf(ambient_min * (float)SKY_FILL_RADIANCE, SKY_FILL_MAX) : 0.0f;
 	for (int axis = 0; axis < 3; ++axis) {
 		snprintf(name, sizeof name, "%sRotation%c", key, 'X' + axis);
 		region->rotation[axis] = own ? sky_float(lines, name, 0.0f) : all->angles[axis];
@@ -398,7 +406,7 @@ static bool read_region(SkyState* st, const XwauLines* lines, int r, const SkyAl
 	if (folder == SKY_NO_MEMORY || overlay_folder == SKY_NO_MEMORY)
 		return false;
 	const long definition = folder < 0 ? folder
-									   : definition_index(st, (size_t)folder, ambient_min, overlay_folder,
+									   : definition_index(st, (size_t)folder, ambient_fill, overlay_folder,
 														  overlay_rotation, base);
 	if (definition == SKY_NO_MEMORY)
 		return false;
@@ -568,15 +576,6 @@ static void hide_list(const SkyMission* m, SkyList* out, const char* base) {
 		list_add(out, m->disabled.images[i], "the hide list", base);
 }
 
-static float clamp_value(float v, float max, const char* what, const char* name) {
-	if (v >= 0.0f && v <= max)
-		return v;
-	const float clamped = v < 0.0f || v != v ? 0.0f : max;
-	ReportFatal(name, "[SkyBoxes]: %s is %g, and the importer only takes 0 to %g", what, (double)v,
-				(double)max);
-	return clamped;
-}
-
 /* Writes the importer's environments into `f`, as entries of the
  * manifest's `environments` map. */
 static void write_environments(const SkyState* st, TextBuffer* f) {
@@ -590,7 +589,6 @@ static void write_environments(const SkyState* st, TextBuffer* f) {
 	for (size_t i = 0; i < st->definition_count; ++i) {
 		const SkyDefinition* d = &st->definitions[i];
 		const char* key = st->folders[d->folder].key;
-		const float fill = clamp_value(d->ambient_min, 4.0f, "AmbientMin", d->name) * SKY_FILL_RADIANCE;
 		TextAppend(f,
 				   "  %s:\n"
 				   "    intensity: %g\n"
@@ -603,7 +601,8 @@ static void write_environments(const SkyState* st, TextBuffer* f) {
 				   "    rotation_degrees: [0, 0, 0]\n"
 				   "    directional_lights: []\n",
 				   d->name, (double)SKY_RADIANCE, key, key, (double)SKY_LIGHT_STRENGTH, key,
-				   (double)SKY_LIGHT_STRENGTH, (double)fill, (double)fill, (double)fill);
+				   (double)SKY_LIGHT_STRENGTH, (double)d->ambient_fill, (double)d->ambient_fill,
+				   (double)d->ambient_fill);
 		if (d->overlay < 0)
 			continue;
 		TextAppend(f, "    overlay:\n      cube: \"flight/environments/xwau/%s/overlay.ktx2\"\n",

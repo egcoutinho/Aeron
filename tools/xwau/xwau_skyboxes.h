@@ -27,37 +27,35 @@
  *     separated by ';', each side read with atoi. The token ALL or all
  *     means every image and ends the list.
  *
- * The importer's entries are:
- *   - one environment per cube folder, set of values and overlay. The first
- *     one is named xwau.<folder>, or xwau.<folder>.<overlay folder> with an
- *     overlay; the next ones get .2, .3 and so on. It has a fixed intensity
- *     and fixed diffuse and specular strengths. AmbientMin becomes the
- *     ambient_fill, compared with a classic light of brightness 1. Its
- *     textures are flight/environments/xwau/<folder>/{sky,diffuse,
- *     specular}.ktx2, which
- *     the importer bakes with EnvBake_Sky, and
- *     flight/environments/xwau/<overlay folder>/overlay.ktx2, which it bakes
- *     with EnvBake_Overlay;
- *   - an `xwa.missions` entry for each original mission with [SkyBoxes],
- *     with its four regions. A region with a cube keeps its backdrops, and
- *     gets its rotation (XwauSkyboxes_Rotation) and its hide and show lists:
- *     the ddraw wrapper's starfield images and DisabledBackdrops are hidden,
- *     and EnabledBackdrops are shown. It also gets a `backdrop_light_scale`
- *     that matches how XWAU's renderer dims the lights of backdrops that are
- *     not suns. When it
- *     hides backdrops, it also gets `hidden_backdrop_lights: remove`, so the
- *     hidden backdrops that aren't suns don't light the ships. A region
- *     without a cube is `none`.
- *   - the `fog` of each region with a cube and [Clouds] (xwau_clouds.h).
- * These make the import fail, because the importer can't keep them: a hide
- * or show list longer than the game allows, an AmbientMin out of range, and
- * cube folders whose names are too long. If two cube folders have the same
- * name, the second one gets _2 in <folder>, the third one _3, and so on. The
- * import doesn't convert these, and counts them as unsupported: a region
- * with an overlay or clouds but no cube, the Specular, AmbientInt and Illum
- * keys of a region with a cube, RenderMode, the Hangar*Rotation* keys, and
- * the ReflectionRes keys, because the importer bakes its reflection maps at a
- * fixed size.
+ * The importer converts them this way:
+ *   - It writes one environment for each combination of cube folder, ambient
+ *     fill and overlay. The first one is named xwau.<folder>, or
+ *     xwau.<folder>.<overlay folder> with an overlay. The next ones get .2, .3
+ *     and so on. They all have the same intensity and the same diffuse and
+ *     specular strengths. AmbientMin becomes the ambient_fill, which is
+ *     limited so that the models still take the colour of a bright sky.
+ *   - It bakes the textures in flight/environments/xwau/<folder>: sky.ktx2,
+ *     diffuse.ktx2 and specular.ktx2 with EnvBake_Sky, and overlay.ktx2 with
+ *     EnvBake_Overlay.
+ *   - It writes an `xwa.missions` entry for each mission with [SkyBoxes]. A
+ *     region without a cube is `none`. A region with a cube keeps its
+ *     backdrops, and gets its rotation (XwauSkyboxes_Rotation) and its fog
+ *     from [Clouds] (xwau_clouds.h).
+ *   - It hides the starfield images that the ddraw wrapper hides and the
+ *     DisabledBackdrops, and shows the EnabledBackdrops. A region that hides
+ *     backdrops also gets `hidden_backdrop_lights: remove`, so the hidden
+ *     backdrops that aren't suns don't light the ships.
+ *   - It sets `backdrop_light_scale` to dim the lights of backdrops that
+ *     aren't suns, as XWAU's renderer does.
+ * The import fails when a hide or show list is longer than the game allows, or
+ * when the name of a cube folder is too long. If two cube folders have the
+ * same name, the second one gets _2 in <folder>, the third one _3, and so on.
+ *
+ * The importer doesn't convert these, and counts them as unsupported:
+ *   - overlays and clouds in a region that has no cube;
+ *   - the Specular, AmbientInt and Illum keys of a region with a cube;
+ *   - RenderMode and the Hangar*Rotation* keys;
+ *   - the ReflectionRes keys, because the reflection maps have a fixed size.
  * Keys, tokens and folders that the ddraw wrapper ignores are ignored too.
  *
  * A Death Star mission without [SkyBoxes] gets the environment
