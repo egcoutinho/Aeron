@@ -1,5 +1,6 @@
 # Builds the restoration of 8-bit textures on the GPU (texture_restore.h),
-# and aeron_texture_restore, which runs it on a PNG.
+# and aeron_texture_restore, which runs it on a PNG. Also builds the codec
+# that stores the restored colors (restored_codec.h).
 #
 # The network runs on aeron_cnn. The library embeds its input and output
 # shaders in every shader format of the build. The programs read its
@@ -10,7 +11,7 @@ set(texture_restore_shader_sources
 aeron_compile_hlsl(texture_restore_shader_files ${CMAKE_CURRENT_BINARY_DIR}/shaders
     ${texture_restore_shader_sources})
 
-add_library(aeron_texture_restore_lib STATIC texture_restore.c)
+add_library(aeron_texture_restore_lib STATIC restored_codec.c texture_restore.c)
 aeron_embed_shaders(aeron_texture_restore_lib texture_restore_shaders ${texture_restore_shader_files})
 target_include_directories(aeron_texture_restore_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(aeron_texture_restore_lib PUBLIC aeron PRIVATE aeron_cnn aeron_tza)
