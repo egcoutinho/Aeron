@@ -111,7 +111,9 @@ static bool load_image(Image* image, const char* path) {
 	return ok;
 }
 
-/* Draws gradients with more noise to the right. The lower half has alpha. */
+/* Draws gradients with more noise to the right. Every other block has alpha, so
+ * the test also checks that the BC7 encoder puts the blocks that it sorts back
+ * in order. */
 static bool synthetic_image(Image* image) {
 	uint8_t* rgba = malloc((size_t)MADE_SIZE * MADE_SIZE * 4u);
 	uint32_t random = 1;
@@ -120,7 +122,7 @@ static bool synthetic_image(Image* image) {
 			const float u = (float)x / 70.0f, v = (float)y / 90.0f;
 			const float base[4] = { 128.0f + 90.0f * sinf(u + v), 120.0f + 80.0f * sinf(u * 1.4f - v),
 									110.0f + 100.0f * cosf(v * 1.7f),
-									y < MADE_SIZE / 2 ? 255.0f : 130.0f + 120.0f * sinf(u * 2.0f + v) };
+									(x / 4 + y / 4) % 2 ? 255.0f : 130.0f + 120.0f * sinf(u * 2.0f + v) };
 			for (int c = 0; c < 4; ++c) {
 				random = random * 1664525u + 1013904223u;
 				const float noise = ((float)(random >> 16) / 65535.0f - 0.5f) * 24.0f * (float)x / MADE_SIZE;
@@ -278,6 +280,15 @@ static bool run(BcnGpuCodec codec, char** paths, int path_count) {
 	}
 	printf("%s on %s, opened in %.1f s\n", codec == BCN_GPU_BC7 ? "BC7" : "BC6H", aeron_bcn_gpu_name(gpu),
 		   seconds() - start);
+	start = seconds();
+	BcnGpuSpeed speed;
+	if (!aeron_bcn_gpu_measure_speed(gpu, SDL_GetNumLogicalCPUCores(), &speed)) {
+		fprintf(stderr, "the speed can't be measured: %s\n", SDL_GetError());
+		aeron_bcn_gpu_close(gpu);
+		return false;
+	}
+	printf("  speed measurement: CPU %.0f Mtexels/s, GPU %.0f Mtexels/s, took %.0f ms\n", speed.cpu,
+		   speed.gpu, (seconds() - start) * 1000.0);
 	fflush(stdout);
 	Totals totals = { 0 };
 	bool ok = true, threads_ok = true;

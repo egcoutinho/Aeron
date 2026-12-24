@@ -49,6 +49,20 @@ bool aeron_bcn_gpu_encode_bc7(AeronBcnGpu* gpu, const uint8_t* blocks, size_t co
 bool aeron_bcn_gpu_encode_bc6h_image(AeronBcnGpu* gpu, const float* rgb, int w, int h, int jobs,
 									 uint8_t* out);
 
+/* These are in millions of pixels per second. */
+typedef struct BcnGpuSpeed {
+	double gpu, cpu;
+} BcnGpuSpeed;
+
+/* Measures how fast the GPU and the CPU encode a generated image of 1024 x 1024
+ * pixels, in the encoder's format. It takes about 0.4 seconds, or longer when
+ * one of them is very slow. An integrated GPU can be slower than the CPU. The
+ * CPU uses as many threads as bc7_codec_set_max_threads allows for BC7, and up
+ * to `jobs` threads for BC6H. For BC7, call this before
+ * bc7_codec_set_block_encoder. It empties the calling thread's cache of
+ * bc7_codec. Returns false on failure, with the reason in SDL_GetError. */
+bool aeron_bcn_gpu_measure_speed(AeronBcnGpu* gpu, int jobs, BcnGpuSpeed* out);
+
 #ifdef __cplusplus
 }
 #endif
