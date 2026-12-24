@@ -63,10 +63,12 @@ double flipbook_rebuild_error(const FlipbookFrame* a, const FlipbookFrame* b, co
 /* Measures, on all threads, the gaps that --max-error may leave: for each frame `from` and each later frame
  * `to` up to MAX_SPAN frames on, the largest error of rebuilding a frame between them along the gap's flow.
  * A gap whose motion goes past 0.9 times `range`, the flows' range in pixels, gets INFINITY, and so do the
- * longer gaps from the same frame. Returns the malloc'd errors, MAX_SPAN per frame: the gap from `from` to
- * `to` is at index from × MAX_SPAN + (to - from - 1). */
+ * longer gaps from the same frame. After a gap whose error is above `max_error`, the longer gaps from the
+ * same frame aren't measured and get INFINITY too: flipbook_pick_frames doesn't need them for this max_error
+ * or a smaller one. Pass INFINITY to measure every gap. Returns the malloc'd errors, MAX_SPAN per frame: the
+ * gap from `from` to `to` is at index from × MAX_SPAN + (to - from - 1). */
 double* flipbook_gap_errors(const FlipbookFrame* frames, int count, FlipbookGapFlow flow, void* context,
-							int width, int height, double range);
+							int width, int height, double range, double max_error);
 
 /* Receives a line of a bake's report, without its newline, or an error when `error` is 1. */
 typedef void (*FlipbookReport)(void* context, int error, const char* line);

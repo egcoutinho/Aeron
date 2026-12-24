@@ -43,14 +43,17 @@ typedef struct FlatBake {
 	double duration;     /* from the first picture to the end of the last, in seconds */
 	double brightness;   /* the colour is stored divided by this; written when above 0 */
 	double max_error;    /* above 0: keep only the pictures needed within this error, as --max-error */
+	/* also report how many pictures other errors would keep, from 0.01 to 0.12. This is slower, because it
+	 * measures every gap instead of stopping at max_error. */
+	int compare_errors;
 	/* receives the report's lines and the errors; NULL reports nothing */
 	FlipbookReport report;
 	void* report_context;
 } FlatBake;
 
-/* Bakes and writes the flipbook. It runs on g_threads threads (tool_threads.h), and the BC7 encoder on as
- * many as bc7_codec_set_max_threads allows. Sends the FRAMES, KEEP, FLOW, BOX and PAGES lines, and any error,
- * to `bake->report`. Returns 0 after an error. */
+/* Bakes and writes the flipbook on g_threads threads (tool_threads.h). It compresses that many pictures at
+ * once, and the BC7 encoder can use several threads for each large one (bc7_codec_set_max_threads). Sends the
+ * FRAMES, KEEP, FLOW, BOX and PAGES lines, and any error, to `bake->report`. Returns 0 after an error. */
 int flat_flipbook_write(const FlatBake* bake, StepTimes* steps);
 
 /* Returns the brightness of HDR pictures: the largest 99.9th percentile, over the pictures, of the brightest

@@ -85,7 +85,7 @@ static double largest_motion(const float* flow, size_t count) {
 typedef struct GapRows {
 	const FlipbookFrame* frames;
 	int count, width, height;
-	double range;
+	double range, max_error;
 	FlipbookGapFlow flow;
 	void* context;
 	double* errors;
@@ -109,16 +109,18 @@ static void gap_row(void* context, int from, int thread) {
 				fmax(worst, flipbook_rebuild_error(&job->frames[from], &job->frames[between],
 												   &job->frames[to], gap, job->width, job->height, scratch));
 		row[to - from - 1] = worst;
+		if (worst > job->max_error)
+			break;
 	}
 	free(gap), free(scratch);
 }
 
 double* flipbook_gap_errors(const FlipbookFrame* frames, int count, FlipbookGapFlow flow, void* context,
-							int width, int height, double range) {
+							int width, int height, double range, double max_error) {
 	double* errors = malloc(sizeof(double) * MAX_SPAN * (size_t)(count > 0 ? count : 1));
 	for (size_t e = 0; e < (size_t)MAX_SPAN * (size_t)(count > 0 ? count : 1); ++e)
 		errors[e] = INFINITY;
-	GapRows job = { frames, count, width, height, range, flow, context, errors };
+	GapRows job = { frames, count, width, height, range, max_error, flow, context, errors };
 	parallel_for(count - 1, gap_row, &job);
 	return errors;
 }

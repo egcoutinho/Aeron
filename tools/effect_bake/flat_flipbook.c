@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <SDL3/SDL_atomic.h>
+
 #include "bc5_codec.h"
 #include "bc7_codec.h"
 #include "ktx2_writer.h"
@@ -274,6 +276,28 @@ static int compress_colour(const float* picture, int cw, Crop* crop) {
 	return ok;
 }
 
+/* The kept pictures' colour crops to compress. */
+typedef struct ColourCrops {
+	const Flat* s;
+	const int* kept;
+	Crop* crops;
+	SDL_AtomicInt failures;
+} ColourCrops;
+
+/* Compresses the crop of the kept picture i, if it shows something. */
+static void colour_crop(void* context, int i, int thread) {
+	(void)thread;
+	ColourCrops* job = context;
+	if (!job->crops[i].width)
+		return;
+	/* The BC7 encoder reuses the blocks that its thread has already encoded, and the threads take the
+	 * pictures in no fixed order. Starting each picture without these blocks gives the same file on every
+	 * bake. */
+	bc7_codec_clear_cache();
+	if (!compress_colour(job->s->bake->pictures[job->kept[i]], job->s->cw, &job->crops[i]))
+		SDL_AddAtomicInt(&job->failures, 1);
+}
+
 /* ---- Files ---- */
 
 /* Writes a texture array of `kind`'s pages: BC7 sRGB premultiplied colour, or BC5 flows. Adds its GPU size
@@ -368,8 +392,8 @@ static int write_yaml(const Flat* s, const int* kept, int count, const Crop* col
 
 /* ---- The bake ---- */
 
-/* Picks the pictures to keep for --max-error, after reporting how many each error from 0.01 to 0.12 would
- * keep. Writes their indices to kept[] and returns their number. */
+/* Picks the pictures to keep for --max-error. With compare_errors, first reports how many each error from
+ * 0.01 to 0.12 would keep. Writes their indices to kept[] and returns their number. */
 static int choose_frames(const Flat* s, int* kept) {
 	static const double tries[] = { 0.01, 0.02, 0.03, 0.05, 0.08, 0.12 };
 	const FlatBake* bake = s->bake;
@@ -378,8 +402,9 @@ static int choose_frames(const Flat* s, int* kept) {
 	for (int i = 0; i < bake->count; ++i)
 		shared[i] = (FlipbookFrame) { bake->times[i], s->frames[i].test };
 	double* errors =
-		flipbook_gap_errors(shared, bake->count, gap_flow, (void*)s, s->cw, s->ch, FLOW_RANGE * bake->width);
-	for (size_t t = 0; t < sizeof tries / sizeof tries[0]; ++t)
+		flipbook_gap_errors(shared, bake->count, gap_flow, (void*)s, s->cw, s->ch, FLOW_RANGE * bake->width,
+							bake->compare_errors ? INFINITY : bake->max_error);
+	for (size_t t = 0; bake->compare_errors && t < sizeof tries / sizeof tries[0]; ++t)
 		report(bake, 0, "FRAMES kept with --max-error %g: %d of %d", tries[t],
 			   flipbook_pick_frames(errors, bake->numbers, bake->count, tries[t], keep, NULL, NULL),
 			   bake->count);
@@ -446,14 +471,14 @@ int flat_flipbook_write(const FlatBake* bake, StepTimes* steps) {
 		flipbook_step_end(steps, "flows");
 	}
 
-	/* the colour crops, compressed one after the other: the BC7 encoder runs on all threads */
+	/* the colour crops, compressed on all threads: the BC7 encoder uses a single one for a small picture */
 	bc7_codec_init();
-	int shown = 0, ok = 1;
-	for (int i = 0; ok && i < count; ++i)
-		if (colours[i].width) {
-			ok = compress_colour(bake->pictures[kept[i]], s.cw, &colours[i]);
-			++shown;
-		}
+	ColourCrops colour_job = { .s = &s, .kept = kept, .crops = colours };
+	parallel_for(count, colour_crop, &colour_job);
+	int shown = 0;
+	for (int i = 0; i < count; ++i)
+		shown += colours[i].width > 0;
+	int ok = SDL_GetAtomicInt(&colour_job.failures) == 0;
 	if (!ok) {
 		report(bake, 1, "the pictures can't be compressed");
 	} else if (!shown) {

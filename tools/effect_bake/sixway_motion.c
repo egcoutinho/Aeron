@@ -213,8 +213,8 @@ double* sixway_gap_errors(const SixwayFrame* frames, int count, double scale, in
 	for (int i = 0; i < count; ++i)
 		shared[i] = as_flipbook_frame(&frames[i]);
 	VelocityGaps gaps = { frames, scale, pixels };
-	double* const errors =
-		flipbook_gap_errors(shared, count, velocity_gap, &gaps, pixels, pixels, FLOW_RANGE * pixels);
+	double* const errors = flipbook_gap_errors(shared, count, velocity_gap, &gaps, pixels, pixels,
+											   FLOW_RANGE * pixels, INFINITY);
 	free(shared);
 	return errors;
 }

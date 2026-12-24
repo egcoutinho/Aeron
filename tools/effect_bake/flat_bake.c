@@ -347,7 +347,7 @@ int flat_bake_main(int argc, char** argv) {
 		return bad;
 	g_threads = options.threads < 1 ? 1 : options.threads > MAX_THREADS ? MAX_THREADS : options.threads;
 	bc7_codec_init();
-	bc7_codec_set_max_threads((unsigned)g_threads);
+	bc7_codec_set_max_threads(1); /* the writer compresses g_threads pictures at once */
 	const double start = now_s();
 	StepTimes steps = { 0 };
 	steps.mark = start;
@@ -376,6 +376,7 @@ int flat_bake_main(int argc, char** argv) {
 								.duration = source.duration,
 								.brightness = source.brightness,
 								.max_error = options.max_error,
+								.compare_errors = 1,
 								.report = flipbook_print_line };
 		code = flat_flipbook_write(&bake, &steps) ? 0 : 1;
 		if (!code)
