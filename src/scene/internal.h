@@ -78,6 +78,7 @@ enum {
 	AERON_PBR_PIPE_MESH_MASK_SCREEN,
 	AERON_PBR_PIPE_FORWARD_MASK_SCREEN,
 	AERON_PBR_PIPE_PREPASS_STAMP_SCREEN, /* velocity stamp of a blend range's screens */
+	AERON_PBR_PIPE_PREPASS_STAMP_ANIM,   /* velocity stamp with animated materials */
 	/* The floor's mirrored view (planar_reflection.c): MESH and MESH_MASK
 	 * into its half-resolution target, single-sampled. */
 	AERON_PBR_PIPE_PLANAR,
@@ -957,6 +958,7 @@ struct AeronScene3D {
 	float mb_prev_ori[4]; /* previous frame's camera orientation (rotation gate) */
 	int mb_velocity_regen;
 	int mb_velocity_valid;
+	int mb_camera_turned; /* the camera turned over the velocity's frame */
 	AeronRenderTarget* scene_rt_out; /* color_rt or mb_rt after Render */
 	int scene_rt_out_borrowed;
 	int post_ssao_tried;
@@ -1271,6 +1273,7 @@ struct AeronScene3D {
 	 * created lazily on first use (per-instance cull_mode). */
 	AeronShader* pbr_prepass_stamp_fs;
 	AeronShader* pbr_prepass_stamp_screen_fs;
+	AeronShader* pbr_prepass_stamp_anim_fs;
 	AeronGraphicsPipeline* pbr_pipes[AERON_PBR_PIPE_KIND_COUNT][3];
 	/* Colour kinds with image-based lighting, created on first use. */
 	AeronGraphicsPipeline* pbr_ibl_pipes[AERON_PBR_PIPE_KIND_COUNT][3];
