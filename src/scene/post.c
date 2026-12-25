@@ -81,7 +81,7 @@ typedef struct MbReconstructUniforms {
 	uint32_t low_quality;
 	float output_size[2];
 	float _pad1[2];
-	uint32_t camera_turned;
+	float still_pixels;
 	uint32_t _pad2;
 	uint32_t direct_velocity;
 	uint32_t direct_gather;
@@ -1112,13 +1112,17 @@ int AeronScenePost_MbResolve(struct AeronScene3D* s, AeronCommandBuffer* cmd, Ae
 							  direct_fsr_motion ? s->post_point_sampler : s->post_linear_sampler,
 							  direct_gather || high ? s->post_point_sampler : s->post_linear_sampler,
 							  s->post_point_sampler, s->post_point_sampler };
+	/* A motion under this many output pixels is none. The least is above the rounding of a surface drawn with the same
+	 * matrices for both frames. */
+	const float focal_pixels = 0.5f * (float)s->output_h / tanf(s->camera.v_half_rad);
+	const float still_pixels = fmaxf(0.02f, s->mb_still_slope * focal_pixels * s->post.mb_shutter);
 	MbReconstructUniforms u = {
 		.shutter_scale = s->post.mb_shutter,
 		.tap_count = high ? fmaxf(24.0f, 32.0f * resolution_scale) : 16.0f * resolution_scale,
 		.low_quality = high ? 0u : 1u,
 		.max_length_pixels = max_length_pixels,
 		.output_size = { (float)s->output_w, (float)s->output_h },
-		.camera_turned = s->mb_camera_turned ? 1u : 0u,
+		.still_pixels = s->mb_camera_turned ? still_pixels : 0.0f,
 		.direct_velocity = direct_fsr_motion ? 1u : 0u,
 		.direct_gather = direct_gather ? 1u : 0u,
 	};

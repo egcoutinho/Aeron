@@ -157,7 +157,8 @@ float3 screen_colour(uint4 a, uint4 b)
     [loop]
     for (uint k = 0u; k < b.x; ++k) {
         float4 p = asfloat(g_emitters[a.w + k]);
-        float3 screen = screen_evaluate(m, p.xy, f);
+        const float2 none = float2(0.0f, 0.0f); /* a point, not a pixel: one sample */
+        float3 screen = screen_evaluate(m, p.xy, none, none, f);
         float4 albedo = base ? atlas_sample_level(g_base_color, g_base_sampler, p.xy, m.base_rect,
                                                   m.atlas[GLTF_ATLAS_BASE] & 0xFFFu, 0.0f)
                              : float4(1.0f, 1.0f, 1.0f, 1.0f);
