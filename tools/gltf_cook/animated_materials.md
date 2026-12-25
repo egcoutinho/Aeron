@@ -210,7 +210,9 @@ base colour and emissive changed:
      c + g − c·g, and `replace` gives g. Each detail is mixed in by
      `strength × alpha` (`strength` alone for `replace`), and fades out
      until `fadeDistance`;
-   - a `baseColor` frame painted over it: `lerp(base, frame.rgb, frame.a)`;
+   - a `baseColor` frame painted over it: `lerp(base, frame.rgb, frame.a)`.
+     On a `BLEND` material without transmission, the frame also covers what
+     is behind the glass, so it shows where the glass is clear;
    - hull damage: times the damage factor;
    - an `emissive` frame's `baseColor` painted over the result.
 2. The surface is lit with that base colour and the material's own normal,
