@@ -81,7 +81,8 @@ typedef struct MbReconstructUniforms {
 	uint32_t low_quality;
 	float output_size[2];
 	float _pad1[2];
-	uint32_t _pad2[2];
+	uint32_t camera_turned;
+	uint32_t _pad2;
 	uint32_t direct_velocity;
 	uint32_t direct_gather;
 } MbReconstructUniforms;
@@ -1117,6 +1118,7 @@ int AeronScenePost_MbResolve(struct AeronScene3D* s, AeronCommandBuffer* cmd, Ae
 		.low_quality = high ? 0u : 1u,
 		.max_length_pixels = max_length_pixels,
 		.output_size = { (float)s->output_w, (float)s->output_h },
+		.camera_turned = s->mb_camera_turned ? 1u : 0u,
 		.direct_velocity = direct_fsr_motion ? 1u : 0u,
 		.direct_gather = direct_gather ? 1u : 0u,
 	};

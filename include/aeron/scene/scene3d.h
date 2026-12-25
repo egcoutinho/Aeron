@@ -184,7 +184,11 @@ typedef struct AeronSceneMeshInstance {
 	 * base-color atlas, depth GE test, no depth write) — the mesh
 	 * analog of billboard velocity stamping. For blend-classified
 	 * geometry that never enters the depth prepass (XWA: soft-alpha
-	 * projectile ribbons) and would otherwise stay blur-sharp. */
+	 * projectile ribbons) and would otherwise stay blur-sharp.
+	 * The colour frames of animated materials count as visible: with
+	 * zero_velocity, the cracks in a cockpit's glass stay sharp while the
+	 * view behind blurs. With velocity_stamp_screens, the screens are
+	 * stamped by their content. */
 	uint8_t velocity_stamp;
 	/* Draw only the material's emission and alpha, with no lighting.
 	 * OpenXWA sets this for projectiles, because the original game draws
