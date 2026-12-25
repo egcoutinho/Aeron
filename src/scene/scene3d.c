@@ -3831,8 +3831,12 @@ int AeronScene_RenderView(AeronScene3D* s, AeronCommandBuffer* cmd, int view) {
 		}
 		AeronGraphicsPipeline* camera_fill =
 			s->temporal_active ? s->temporal_sky_velocity_pipeline : s->mb_camera_fill_pipeline;
-		if (velocity_write && camera_fill && (s->temporal_active || s->post.mb_camera_blur) &&
-			scene_camera_orientation_changed(s)) {
+		const int camera_turned = camera_fill && (s->temporal_active || s->post.mb_camera_blur) &&
+								  scene_camera_orientation_changed(s);
+		/* For the blur, which reuses its motion on the frames between. */
+		if (mb_regen)
+			s->mb_camera_turned = camera_turned;
+		if (velocity_write && camera_turned) {
 			Aeron_GpuDebugMarker(cmd, "Camera velocity fill");
 
 			/* Camera-rotational sky fill — first draw, no depth; seeds

@@ -462,6 +462,8 @@ static AeronGraphicsPipeline* pbr_pipeline_create(struct AeronScene3D* s, int ki
 					   : NULL;
 		case AERON_PBR_PIPE_PREPASS_STAMP_SCREEN:
 			return pbr_stamp_pipeline(s->pbr_prepass_stamp_vs, s->pbr_prepass_stamp_screen_fs, cull);
+		case AERON_PBR_PIPE_PREPASS_STAMP_ANIM:
+			return pbr_stamp_pipeline(s->pbr_prepass_stamp_vs, s->pbr_prepass_stamp_anim_fs, cull);
 		case AERON_PBR_PIPE_PREPASS_STAMP:
 			return pbr_stamp_pipeline(s->pbr_prepass_stamp_vs, s->pbr_prepass_stamp_fs, cull);
 		case AERON_PBR_PIPE_PREPASS_TEMPORAL:
@@ -1097,6 +1099,7 @@ static int pbr_prepare_cull(struct AeronScene3D* s, AeronCullMode cull) {
 	static const int depth_kinds[] = {
 		AERON_PBR_PIPE_PREPASS,          AERON_PBR_PIPE_PREPASS_VEL,   AERON_PBR_PIPE_PREPASS_MASK,
 		AERON_PBR_PIPE_PREPASS_MASK_VEL, AERON_PBR_PIPE_PREPASS_STAMP, AERON_PBR_PIPE_PREPASS_STAMP_SCREEN,
+		AERON_PBR_PIPE_PREPASS_STAMP_ANIM,
 	};
 	int ok = 1;
 	for (size_t i = 0; i < sizeof depth_kinds / sizeof depth_kinds[0]; ++i) {
@@ -1174,6 +1177,8 @@ int AeronScenePbr_Ensure(struct AeronScene3D* s) {
 		pbr_shader("scene_pbr_prepass_stamp.frag", AERON_SHADER_STAGE_FRAGMENT, 1, 0, 2);
 	s->pbr_prepass_stamp_screen_fs =
 		pbr_shader("scene_pbr_prepass_stamp_screen.frag", AERON_SHADER_STAGE_FRAGMENT, 3, 0, 4);
+	s->pbr_prepass_stamp_anim_fs =
+		pbr_shader("scene_pbr_prepass_stamp_anim.frag", AERON_SHADER_STAGE_FRAGMENT, 2, 1, 3);
 	if (!s->pbr_vs || !s->pbr_fs || !s->pbr_mask_fs || !s->pbr_blend_fs || !s->pbr_screen_fs ||
 		!s->pbr_mask_screen_fs || !s->pbr_ibl_fs || !s->pbr_mask_ibl_fs || !s->pbr_blend_ibl_fs ||
 		!s->pbr_screen_ibl_fs || !s->pbr_mask_screen_ibl_fs || !AeronSceneInternal_WhiteCubeTexture() ||
@@ -1275,6 +1280,8 @@ void AeronScenePbr_Release(struct AeronScene3D* s) {
 		Aeron_DestroyShader(s->pbr_prepass_stamp_fs);
 	if (s->pbr_prepass_stamp_screen_fs)
 		Aeron_DestroyShader(s->pbr_prepass_stamp_screen_fs);
+	if (s->pbr_prepass_stamp_anim_fs)
+		Aeron_DestroyShader(s->pbr_prepass_stamp_anim_fs);
 	if (s->pbr_backface_vs)
 		Aeron_DestroyShader(s->pbr_backface_vs);
 	if (s->pbr_backface_fs)
@@ -1451,6 +1458,25 @@ static void pbr_set_light_list(struct AeronScene3D* s, AeronRenderPass* pass,
 	Aeron_BindUniformData(pass, AERON_SHADER_STAGE_FRAGMENT, 2, bound, sizeof *bound);
 }
 
+/* Pushes the instance's animation state to the fragment uniform `slot`. */
+static void pbr_push_anim_uniforms(struct AeronScene3D* s, AeronRenderPass* pass,
+								   const AeronSceneMeshInstance* in, uint32_t slot) {
+	AeronScenePbrAnimBlock anim;
+	memset(&anim, 0, sizeof anim);
+	anim.time = s->animation_time;
+	anim.page_size = (float)AeronEffectAtlas_PageSize(s->effect_atlas);
+	anim.meters_per_unit = s->view_space_to_meters;
+	if (in->anim) {
+		anim.state_mask = in->anim->state_mask;
+		anim.seed = in->anim->seed;
+		anim.damage_stage = in->anim->damage_stage;
+		anim.energy = in->anim->energy;
+		anim.energy_start = in->anim->energy_start;
+		memcpy(anim.onset, in->anim->onset, sizeof anim.onset);
+	}
+	Aeron_BindUniformData(pass, AERON_SHADER_STAGE_FRAGMENT, slot, &anim, sizeof anim);
+}
+
 /* Binds what a draw of one instance needs apart from its mesh: its uniform
  * blocks and its vertex storage buffers, and for a colour draw its light
  * list and its lightmap. The opaque walk and the blend sweep both use it. */
@@ -1507,22 +1533,8 @@ static void pbr_push_instance_uniforms(struct AeronScene3D* s, AeronRenderPass* 
 	/* This is the animation block of the `_anim` colour shaders, which
 	 * holds the instance's state. Only the instances that draw with these
 	 * shaders need it (pbr_instance_anim_level). */
-	if (!depth_only && pbr_instance_anim_level(s, in) != 0) {
-		AeronScenePbrAnimBlock anim;
-		memset(&anim, 0, sizeof anim);
-		anim.time = s->animation_time;
-		anim.page_size = (float)AeronEffectAtlas_PageSize(s->effect_atlas);
-		anim.meters_per_unit = s->view_space_to_meters;
-		if (in->anim) {
-			anim.state_mask = in->anim->state_mask;
-			anim.seed = in->anim->seed;
-			anim.damage_stage = in->anim->damage_stage;
-			anim.energy = in->anim->energy;
-			anim.energy_start = in->anim->energy_start;
-			memcpy(anim.onset, in->anim->onset, sizeof anim.onset);
-		}
-		Aeron_BindUniformData(pass, AERON_SHADER_STAGE_FRAGMENT, 3, &anim, sizeof anim);
-	}
+	if (!depth_only && pbr_instance_anim_level(s, in) != 0)
+		pbr_push_anim_uniforms(s, pass, in, 3);
 #ifdef AERON_DEBUG_UI
 	/* This is the level of detail block of the debug shaders. It comes last
 	 * so that it replaces the animation block, whose slot it takes. Without
@@ -2022,7 +2034,8 @@ int AeronScenePbr_DrawInstances(struct AeronScene3D* s, AeronCommandBuffer* cmd,
 			if (!s->planar_reflection.drawing && !pbr_instance_in_view(s, i)) {
 				continue;
 			}
-			if (in->velocity_stamp_screens && !in->velocity_stamp && m->blend_screen_index_count != 0) {
+			uint32_t stamp_count = m->blend_index_count;
+			if (in->velocity_stamp_screens && m->blend_screen_index_count != 0) {
 				/* The screens only: visibility from their content, which
 				 * needs the screen textures and storage. */
 				if (!pbr_bind_pipeline(s, pass, AERON_PBR_PIPE_PREPASS_STAMP_SCREEN,
@@ -2056,7 +2069,9 @@ int AeronScenePbr_DrawInstances(struct AeronScene3D* s, AeronCommandBuffer* cmd,
 				Aeron_DrawIndexed(pass, m->blend_screen_index_count,
 								  m->blend_index_offset + m->blend_index_count - m->blend_screen_index_count,
 								  0);
-				continue;
+				stamp_count -= m->blend_screen_index_count;
+				if (stamp_count == 0)
+					continue;
 			}
 			if (!in->velocity_stamp) {
 				continue;
@@ -2066,6 +2081,7 @@ int AeronScenePbr_DrawInstances(struct AeronScene3D* s, AeronCommandBuffer* cmd,
 			AeronScenePbrBatch* batch = batch_index >= 0 ? &s->pbr_batches[batch_index] : NULL;
 			AeronGraphicsPipeline* instanced = NULL;
 			int emission = 0;
+			const int animated = !batch && pbr_instance_anim_level(s, in) != 0;
 			if (batch) {
 				if (batch->drawn) {
 					continue;
@@ -2086,8 +2102,9 @@ int AeronScenePbr_DrawInstances(struct AeronScene3D* s, AeronCommandBuffer* cmd,
 					Aeron_BindGraphicsPipeline(pass, instanced);
 					bound = instanced;
 				}
-			} else if (!pbr_bind_pipeline(s, pass, AERON_PBR_PIPE_PREPASS_STAMP, (AeronCullMode)in->cull_mode,
-										  0, &bound)) {
+			} else if (!pbr_bind_pipeline(
+						   s, pass, animated ? AERON_PBR_PIPE_PREPASS_STAMP_ANIM : AERON_PBR_PIPE_PREPASS_STAMP,
+						   (AeronCullMode)in->cull_mode, 0, &bound)) {
 				return 0;
 			}
 			if (m != bound_mesh) {
@@ -2114,10 +2131,18 @@ int AeronScenePbr_DrawInstances(struct AeronScene3D* s, AeronCommandBuffer* cmd,
 											   m->blend_index_offset, 0);
 				continue;
 			}
+			if (animated) {
+				AeronTexture* effects = AeronEffectAtlas_Texture(s->effect_atlas, 0);
+				Aeron_BindTextureSampler(pass, AERON_SHADER_STAGE_FRAGMENT, 1,
+										 effects ? effects : AeronSceneInternal_WhiteArrayTexture(),
+										 atlas_sampler);
+				Aeron_BindStorageBuffer(pass, AERON_SHADER_STAGE_FRAGMENT, 2, m->anim_buffer);
+				pbr_push_anim_uniforms(s, pass, in, 0);
+			}
 			pbr_push_instance_uniforms(s, pass, in, m, &s->prepared_instances[i],
 									   /*velocity=*/1, /*depth_only=*/1,
 									   /*screen_shadow=*/0);
-			Aeron_DrawIndexed(pass, m->blend_index_count, m->blend_index_offset, 0);
+			Aeron_DrawIndexed(pass, stamp_count, m->blend_index_offset, 0);
 		}
 	}
 	return 1;

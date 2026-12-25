@@ -457,6 +457,7 @@ set(AERON_SHADER_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_pbr_prepass_stamp_instanced.vert.hlsl
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_pbr_prepass_stamp.frag.hlsl
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_pbr_prepass_stamp_screen.frag.hlsl
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_pbr_prepass_stamp_anim.frag.hlsl
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_clustered_lights.comp.hlsl
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_exposure_histogram.comp.hlsl
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_exposure_adapt.comp.hlsl
