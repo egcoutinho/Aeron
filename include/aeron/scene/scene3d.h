@@ -1138,6 +1138,11 @@ int AeronScene_GetTemporalProfileInfo(const AeronScene3D* scene, AeronTemporalPr
 void AeronScene_SetMotionContext(AeronScene3D* scene, const float prev_view_proj[16], const float prev_ori[4],
 								 int velocity_regen);
 
+/* What the motion blur leaves sharp while the camera turns: what moves no more than this on the screen, besides what
+ * doesn't move. For a cockpit that sways a little with the head: `slope` is how far it moved this frame, divided by
+ * its distance. It stays set until the next call; 0 is the default. */
+void AeronScene_SetMotionBlurStill(AeronScene3D* scene, float slope);
+
 /* After Render(): the output-resolution RT holding the finished scene. */
 AeronRenderTarget* AeronScene_SceneRt(AeronScene3D* scene);
 /* After Render(): the screens of the `screens_to_layer` instances, at render

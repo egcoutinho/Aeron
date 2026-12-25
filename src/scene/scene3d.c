@@ -1146,6 +1146,12 @@ void AeronScene_SetMotionContext(AeronScene3D* s, const float prev_view_proj[16]
 	}
 }
 
+void AeronScene_SetMotionBlurStill(AeronScene3D* s, float slope) {
+	if (s) {
+		s->mb_still_slope = slope;
+	}
+}
+
 AeronRenderTarget* AeronScene_SceneRt(AeronScene3D* s) {
 	return s ? (s->scene_rt_out ? s->scene_rt_out : s->color_rt) : NULL;
 }

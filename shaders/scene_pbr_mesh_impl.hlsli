@@ -861,6 +861,11 @@ bool pbr_texel_is_clear(uint mat, float alpha)
 FSOut main(PbrForwardVSOut i, bool is_front : SV_IsFrontFace)
 {
     FSOut _out;
+#if AERON_PBR_SCREENS
+    /* Taken before any return: a derivative needs the pixel's neighbours. */
+    const float2 uv_dx = ddx(i.uv);
+    const float2 uv_dy = ddy(i.uv);
+#endif
 
     /* ===== Material resolution =================================== */
     /* Fields are read where used (g_materials[mat]): keeping the whole
@@ -882,7 +887,7 @@ FSOut main(PbrForwardVSOut i, bool is_front : SV_IsFrontFace)
             _out.color = float4(0.0f, 0.0f, 0.0f, 0.0f);
             return _out;
         }
-        _out.color = screen_hologram(g_materials[mat], i.uv, holo_frame);
+        _out.color = screen_hologram(g_materials[mat], i.uv, uv_dx, uv_dy, holo_frame);
         _out.color.rgb = pbr_fog(_out.color.rgb * (fs_emission.x * fs_emission.y), i.world_pos);
         return _out;
     }
@@ -1027,7 +1032,7 @@ FSOut main(PbrForwardVSOut i, bool is_front : SV_IsFrontFace)
             _out.color = float4(0.0f, 0.0f, 0.0f, 0.0f);
             return _out;
         }
-        float3 screen  = screen_evaluate(g_materials[mat], i.uv, screen_frame);
+        float3 screen  = screen_evaluate(g_materials[mat], i.uv, uv_dx, uv_dy, screen_frame);
         bool   cover   = (g_materials[mat].screen_flags & SCREEN_COVER) != 0u;
         bool   surface = cover; /* the cover, or a frame in its place */
         float  open    = cover ? 1.0f - albedo_tex.a : 1.0f;
@@ -1595,7 +1600,7 @@ FSOut main(PbrForwardVSOut i, bool is_front : SV_IsFrontFace)
      * display by its coverage over a cover's window, and replaces the
      * display of a screen without a cover. */
     if (g_materials[mat].screen_count != 0u && isolate == 0) {
-        float3 screen = screen_evaluate(g_materials[mat], i.uv, screen_load_frame());
+        float3 screen = screen_evaluate(g_materials[mat], i.uv, uv_dx, uv_dy, screen_load_frame());
         bool   cover  = (g_materials[mat].screen_flags & SCREEN_COVER) != 0u;
         float  open   = cover ? 1.0f - albedo_tex.a : 1.0f;
 #if AERON_PBR_ANIM

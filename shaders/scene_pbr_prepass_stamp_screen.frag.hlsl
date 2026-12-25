@@ -47,7 +47,7 @@ float screen_alpha(GltfMaterial m, float2 uv)
 {
     ScreenFrame frame = screen_load_frame();
     if ((m.screen_flags & SCREEN_HOLOGRAM) != 0u) {
-        return frame.holo_fade <= 0.01f ? 0.0f : screen_hologram(m, uv, frame).a;
+        return frame.holo_fade <= 0.01f ? 0.0f : screen_hologram(m, uv, ddx(uv), ddy(uv), frame).a;
     }
     if ((m.screen_flags & SCREEN_TRANSPARENT) != 0u) {
         if ((frame.flags & SCREEN_FRAME_HIDE_TRANSPARENT) != 0u &&
@@ -55,7 +55,7 @@ float screen_alpha(GltfMaterial m, float2 uv)
             return 0.0f;
         }
         float4 albedo_tex = pbr_sample_base_color(m, uv);
-        float3 color = screen_evaluate(m, uv, frame);
+        float3 color = screen_evaluate(m, uv, ddx(uv), ddy(uv), frame);
         if ((m.screen_flags & SCREEN_COVER) != 0u) {
             color = albedo_tex.rgb * m.base_color_factor.rgb + color * (1.0f - albedo_tex.a);
         }
