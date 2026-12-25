@@ -102,10 +102,60 @@ bool screen_rect_lookup(ScreenRect r, float2 uv, out float2 st, out float2 sourc
     return all(source_uv >= min(s.xy, s.zw)) && all(source_uv <= max(s.xy, s.zw));
 }
 
+/* The most samples of a screen texture along each axis of a pixel. */
+static const float SCREEN_MAX_TAPS = 4.0f;
+
+/* The part of a source that a pixel covers. */
+struct ScreenFootprint
+{
+    float2 dx, dy; /* how far the source UV moves from one pixel to the next */
+    float2 lo, hi; /* the source rectangle's corners */
+};
+
+/* `uv_dx` and `uv_dy` are the derivatives of the surface's UV, 0 for a single sample. */
+ScreenFootprint screen_footprint(ScreenRect r, float2 uv_dx, float2 uv_dy)
+{
+    const float4 s = screen_source(r.info.y);
+    const float2 scale = (s.zw - s.xy) / (r.dst.zw - r.dst.xy);
+    ScreenFootprint p;
+    p.dx = uv_dx * scale;
+    p.dy = uv_dy * scale;
+    p.lo = min(s.xy, s.zw);
+    p.hi = max(s.xy, s.zw);
+    return p;
+}
+
+/* The mean of a screen texture over a pixel, with a sample for each of the texels it covers. The textures have no
+ * mips: on a screen that is drawn smaller than its texture, one sample misses thin strokes, and the text flickers as
+ * the screen moves.
+ * `gain` is the brightness that the sample gets later. A sample counts less the brighter it is with it, or the bright
+ * strokes would grow over the dark gaps between them. With 0 all count the same. */
+float4 screen_sample(Texture2D<float4> tex, SamplerState smp, float2 uv, ScreenFootprint p, float gain)
+{
+    float2 size;
+    tex.GetDimensions(size.x, size.y);
+    const uint nx = (uint)clamp(ceil(length(p.dx * size)), 1.0f, SCREEN_MAX_TAPS);
+    const uint ny = (uint)clamp(ceil(length(p.dy * size)), 1.0f, SCREEN_MAX_TAPS);
+    if (nx * ny == 1u)
+        return tex.SampleLevel(smp, uv, 0.0f);
+    float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float  weights = 0.0f;
+    [loop]
+    for (uint k = 0u; k < nx * ny; ++k) {
+        const float2 at = (float2(k % nx, k / nx) + 0.5f) / float2(nx, ny) - 0.5f;
+        const float4 c = tex.SampleLevel(smp, clamp(uv + p.dx * at.x + p.dy * at.y, p.lo, p.hi), 0.0f);
+        const float  weight = 1.0f / (1.0f + gain * max(c.r, max(c.g, c.b)));
+        sum += c * weight;
+        weights += weight;
+    }
+    return sum / weights;
+}
+
 /* Linear screen radiance of a screen material: the first rectangle's background outside every rectangle; inside
  * one, its content (text over graphics, layers per rectangle, scaled by the
- * gain) over its background. */
-float3 screen_evaluate(GltfMaterial m, float2 uv_in, ScreenFrame f)
+ * gain) over its background. `uv_dx` and `uv_dy` are the derivatives of
+ * `uv_in` (screen_footprint). */
+float3 screen_evaluate(GltfMaterial m, float2 uv_in, float2 uv_dx, float2 uv_dy, ScreenFrame f)
 {
     float2 uv = frac(uv_in);
     float3 screen = float3(0.0f, 0.0f, 0.0f);
@@ -130,12 +180,14 @@ float3 screen_evaluate(GltfMaterial m, float2 uv_in, ScreenFrame f)
         float2 st, source_uv;
         if (!screen_rect_lookup(r, uv, st, source_uv))
             continue;
-        float4 g = (layers & SCREEN_LAYER_GRAPHICS) != 0u
-                       ? g_screen_graphics.SampleLevel(g_screen_graphics_sampler, source_uv, 0.0f)
-                       : float4(0.0f, 0.0f, 0.0f, 0.0f);
-        float4 t = (layers & SCREEN_LAYER_TEXT) != 0u
-                       ? g_screen_text.SampleLevel(g_screen_text_sampler, source_uv, 0.0f)
-                       : float4(0.0f, 0.0f, 0.0f, 0.0f);
+        const ScreenFootprint footprint = screen_footprint(r, uv_dx, uv_dy);
+        const float gain = r.bg_gain.w * f.display_strength;
+        float4 g = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        if ((layers & SCREEN_LAYER_GRAPHICS) != 0u)
+            g = screen_sample(g_screen_graphics, g_screen_graphics_sampler, source_uv, footprint, gain);
+        float4 t = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        if ((layers & SCREEN_LAYER_TEXT) != 0u)
+            t = screen_sample(g_screen_text, g_screen_text_sampler, source_uv, footprint, gain);
         float4 c = t + g * (1.0f - t.a);
         screen = bg * (1.0f - c.a) + c.rgb * r.bg_gain.w;
     }
@@ -177,8 +229,9 @@ float3 screen_straight_srgb(float4 c)
 }
 
 /* Linear colour and straight alpha of a hologram, computed in display
- * (sRGB) values and converted once at the end. */
-float4 screen_hologram(GltfMaterial m, float2 uv_in, ScreenFrame f)
+ * (sRGB) values and converted once at the end. `uv_dx` and `uv_dy` are the
+ * derivatives of `uv_in` (screen_footprint). */
+float4 screen_hologram(GltfMaterial m, float2 uv_in, float2 uv_dx, float2 uv_dy, ScreenFrame f)
 {
     float2 uv = frac(uv_in);
     float  t = f.holo_time;
@@ -212,8 +265,9 @@ float4 screen_hologram(GltfMaterial m, float2 uv_in, ScreenFrame f)
         float2 st, source_uv;
         if (!screen_rect_lookup(r, look, st, source_uv))
             continue;
-        float4 g = g_screen_graphics.SampleLevel(g_screen_graphics_sampler, source_uv, 0.0f);
-        float4 tx = g_screen_text.SampleLevel(g_screen_text_sampler, source_uv, 0.0f);
+        const ScreenFootprint footprint = screen_footprint(r, uv_dx, uv_dy);
+        float4 g = screen_sample(g_screen_graphics, g_screen_graphics_sampler, source_uv, footprint, 0.0f);
+        float4 tx = screen_sample(g_screen_text, g_screen_text_sampler, source_uv, footprint, 0.0f);
         float  text_alpha = saturate(2.0f * tx.a);
         float4 c = float4(lerp(screen_straight_srgb(g), screen_straight_srgb(tx), text_alpha),
                           saturate(max(g.a, text_alpha)));

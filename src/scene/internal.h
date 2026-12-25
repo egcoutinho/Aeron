@@ -959,6 +959,7 @@ struct AeronScene3D {
 	int mb_velocity_regen;
 	int mb_velocity_valid;
 	int mb_camera_turned; /* the camera turned over the velocity's frame */
+	float mb_still_slope; /* AeronScene_SetMotionBlurStill */
 	AeronRenderTarget* scene_rt_out; /* color_rt or mb_rt after Render */
 	int scene_rt_out_borrowed;
 	int post_ssao_tried;

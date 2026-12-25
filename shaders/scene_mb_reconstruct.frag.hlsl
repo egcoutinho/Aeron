@@ -69,7 +69,7 @@ cbuffer MbReconstructUniforms : register(b0, space3)
     uint low_quality;
     float2 output_size;
     float2 _pad1;
-    uint camera_turned; /* the camera turned over the velocity's frame */
+    float still_pixels; /* a motion under this is none; 0 unless the camera turned over the velocity's frame */
     uint _pad2;
     uint direct_velocity;
     uint direct_gather;
@@ -112,10 +112,6 @@ static float3 load_gather(float2 uv)
     float3 g = g_gather.SampleLevel(g_gath_s, uv, 0.0f).rgb;
     return direct_gather != 0u ? float3(-g.xy, g.z) : g;
 }
-
-/* A motion under this many output pixels is none: the rounding of a surface
- * drawn with the same matrices for both frames stays well below it. */
-#define MB_STILL_PIXELS 0.02f
 
 /* Relative depth band over which a tap goes from in front of the pixel to
  * behind it, so surfaces at nearly the same depth do not flicker. */
@@ -295,7 +291,7 @@ float4 main(VSOut i) : SV_Target0
     /* While the camera turns, everything outside moves on the screen. What
      * stays still is fixed to the camera (a cockpit, the cracks in its
      * glass), and nothing passes in front of it: it needs no gather. */
-    if (camera_turned != 0u && vclen_raw < MB_STILL_PIXELS)
+    if (vclen_raw < still_pixels)
         return float4(center, 1.0f);
 
     /* Where everything in the neighbourhood moves the same way, every tap
