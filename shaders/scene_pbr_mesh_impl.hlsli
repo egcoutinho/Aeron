@@ -840,6 +840,24 @@ struct FSOut
     float4 color : SV_Target0;
 };
 
+#if AERON_PBR_ALPHA_BLEND
+/* True for a material whose alpha is how much of the background it covers.
+ * The alpha of thin glass is its transmission instead. */
+bool pbr_alpha_is_coverage(uint mat)
+{
+    return (g_materials[mat].flags & (GLTF_MATERIAL_ALPHA_BLEND | GLTF_MATERIAL_TRANSMISSION)) ==
+           GLTF_MATERIAL_ALPHA_BLEND;
+}
+
+/* True where such a material has nothing to draw: with the SRC_ALPHA blend
+ * state, alpha 0 leaves the target unchanged. Thin glass reflects light even
+ * where it is clear. */
+bool pbr_texel_is_clear(uint mat, float alpha)
+{
+    return pbr_alpha_is_coverage(mat) && alpha * g_materials[mat].base_color_factor.a <= 0.0f;
+}
+#endif
+
 FSOut main(PbrForwardVSOut i, bool is_front : SV_IsFrontFace)
 {
     FSOut _out;
@@ -878,16 +896,14 @@ FSOut main(PbrForwardVSOut i, bool is_front : SV_IsFrontFace)
 #endif
 #if AERON_PBR_ALPHA_BLEND
     /* ===== Clear texels ==========================================
-     * A blended material writes its texture's alpha (below), and with the
-     * SRC_ALPHA blend state, alpha 0 leaves the target unchanged. So clear
-     * texels skip the rest: most of a cockpit canopy is clear. Animation and
-     * detail layers change only the colour, so this alpha is already final.
-     * Thin glass (transmission) reflects light even where it is clear, so all
-     * its texels are shaded. It returns instead of discarding, as hidden
-     * holograms do. */
-    if ((g_materials[mat].flags & (GLTF_MATERIAL_ALPHA_BLEND | GLTF_MATERIAL_TRANSMISSION)) ==
-            GLTF_MATERIAL_ALPHA_BLEND &&
-        albedo_tex.a * g_materials[mat].base_color_factor.a <= 0.0f) {
+     * Clear texels skip the rest: most of a cockpit canopy is clear. A
+     * material with flipbooks waits, because a frame can cover a clear texel
+     * (below). It returns instead of discarding, as hidden holograms do. */
+#if AERON_PBR_ANIM
+    if (g_materials[mat].anim.y == 0u && pbr_texel_is_clear(mat, albedo_tex.a)) {
+#else
+    if (pbr_texel_is_clear(mat, albedo_tex.a)) {
+#endif
         _out.color = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return _out;
     }
@@ -939,6 +955,16 @@ FSOut main(PbrForwardVSOut i, bool is_front : SV_IsFrontFace)
             [branch] if (colour_blend > 0.0f)
                 frame = lerp(frame, anim_frame_sample(g_effect_layer, g_effect_layer_sampler,
                                                       g_anim_records[colour_next], i.uv), colour_blend);
+#if AERON_PBR_ALPHA_BLEND
+            /* On a blended material the frame lies over the glass and shows
+             * where the glass is clear too: the alpha becomes the coverage of
+             * both, and the frame gets its share of the colour. */
+            if (pbr_alpha_is_coverage(mat)) {
+                float covered = frame.a + albedo_tex.a * (1.0f - frame.a);
+                frame.a       = frame.a / max(covered, 1.0e-6f);
+                albedo_tex.a  = covered;
+            }
+#endif
             c = lerp(c, frame.rgb, frame.a);
             anim_screen_frame = true;
             anim_screen_cover = frame.a;
@@ -974,6 +1000,13 @@ FSOut main(PbrForwardVSOut i, bool is_front : SV_IsFrontFace)
         albedo_tex.rgb = c;
         anim_base      = true;
     }
+#if AERON_PBR_ALPHA_BLEND
+    /* The clear texels that no frame covers. */
+    if (pbr_texel_is_clear(mat, albedo_tex.a)) {
+        _out.color = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        return _out;
+    }
+#endif
 #endif
     float3 albedo = albedo_tex.rgb;
 #if AERON_PBR_ANIM
