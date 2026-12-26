@@ -190,6 +190,9 @@ typedef struct AeronMouseSnapshot {
 	float relative_y;
 	int wheel_x;
 	int wheel_y;
+	/* The vertical wheel with the fractions a trackpad or a smooth wheel
+	 * sends; wheel_y only counts whole steps. */
+	float scroll_y;
 	int inside_content;
 	uint32_t buttons;
 	uint32_t pressed_buttons;

@@ -99,6 +99,7 @@ void Aeron_BeginInputFrame(AeronInputSnapshot* input) {
 	input->mouse.relative_y = 0.0f;
 	input->mouse.wheel_x = 0;
 	input->mouse.wheel_y = 0;
+	input->mouse.scroll_y = 0.0f;
 	input->mouse.pressed_buttons = 0;
 	input->mouse.released_buttons = 0;
 	input->mouse.double_clicked_buttons = 0;
@@ -346,6 +347,7 @@ void Aeron_HandleEvent(const SDL_Event* event) {
 		case SDL_EVENT_MOUSE_WHEEL:
 			g_aeron.input.mouse.wheel_x += event->wheel.integer_x;
 			g_aeron.input.mouse.wheel_y += event->wheel.integer_y;
+			g_aeron.input.mouse.scroll_y += event->wheel.y;
 			break;
 		case SDL_EVENT_JOYSTICK_ADDED:
 		case SDL_EVENT_JOYSTICK_REMOVED:
