@@ -577,6 +577,7 @@ void AeronXr_UpdatePointer(AeronInputSnapshot* input) {
 		g_pointer.wheel_us = 0;
 	} else if (now >= g_pointer.wheel_us) {
 		input->mouse.wheel_y += stick > 0.0f ? 1 : -1;
+		input->mouse.scroll_y += stick > 0.0f ? 1.0f : -1.0f;
 		g_pointer.wheel_us = now + AERON_XR_POINTER_WHEEL_US;
 	}
 }

@@ -72,6 +72,19 @@ static void ui_stick_latch(int16_t value, int* latch) {
 	}
 }
 
+/* The view keeps the focused widget in sight while keys or a controller are in
+ * use. The mouse ends that, or its scrolling would be pulled back every frame. */
+static void ui_update_follow_focus(AeronUiContext* ctx) {
+	const AeronInputSnapshot* in = ctx->input;
+	if (ctx->mouse_moved || in->mouse.pressed_buttons || in->mouse.scroll_y != 0.0f) {
+		ctx->follow_focus = 0;
+	}
+	if (ctx->nav[UI_DIR_UP] || ctx->nav[UI_DIR_DOWN] || ctx->nav[UI_DIR_LEFT] || ctx->nav[UI_DIR_RIGHT] ||
+		ctx->nav_accept || (ctx->text_edit_id && in->key_event_count)) {
+		ctx->follow_focus = 1;
+	}
+}
+
 void ui_collect_input(AeronUiContext* ctx) {
 	const AeronInputSnapshot* in = ctx->input;
 
@@ -155,6 +168,7 @@ void ui_collect_input(AeronUiContext* ctx) {
 		}
 		ctx->held_prev[dir] = held;
 	}
+	ui_update_follow_focus(ctx);
 }
 
 int ui_mouse_in(const AeronUiContext* ctx, const UiRect* rect, const AeronRectI* clip) {
@@ -315,6 +329,7 @@ static void ui_scroll_focus_into_view(AeronUiContext* ctx, const UiWidgetRec* fo
 	}
 	const float max_offset = fmaxf(0.0f, scroll->content_h - scroll->view_h);
 	slot->v0 = fminf(fmaxf(offset, 0.0f), max_offset);
+	slot->v2 = 0.0f;
 }
 
 void ui_resolve_navigation(AeronUiContext* ctx) {
@@ -390,7 +405,9 @@ void ui_resolve_navigation(AeronUiContext* ctx) {
 	if (ctx->text_edit_id && ctx->text_edit_id != ctx->focus_id) {
 		ctx->text_edit_id = 0;
 	}
-	ui_scroll_focus_into_view(ctx, &ctx->widgets[focus_index]);
+	if (ctx->follow_focus) {
+		ui_scroll_focus_into_view(ctx, &ctx->widgets[focus_index]);
+	}
 
 	if (ctx->focus_id != ctx->focus_at_frame_start) {
 		ui_play_sound(ctx, AERON_UI_SOUND_FOCUS);

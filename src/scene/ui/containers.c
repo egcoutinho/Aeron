@@ -106,6 +106,7 @@ void AeronUi_EndTabBar(AeronUiContext* ctx) {
 /* ============================ scroll region ============================ */
 
 #define UI_WHEEL_STEP_REF 60.0f
+#define UI_WHEEL_GLIDE_S 0.05f /* the view covers most of a wheel step in this time */
 
 int AeronUi_BeginScroll(AeronUiContext* ctx, const char* id, float height_ref) {
 	UiRect view;
@@ -118,16 +119,24 @@ int AeronUi_BeginScroll(AeronUiContext* ctx, const char* id, float height_ref) {
 	float offset = slot ? slot->v0 : 0.0f;
 	const float content_h = slot ? slot->v1 : 0.0f; /* previous frame */
 
-	/* Wheel scrolls while hovering the view. */
+	/* Wheel scrolls while hovering the view. The slot's v2 is the distance the
+	 * view still has to glide. */
+	float glide = slot ? slot->v2 : 0.0f;
 	const UiLayout* parent = ui_layout_top(ctx);
 	const AeronRectI* parent_clip = (parent && parent->clip.width > 0) ? &parent->clip : NULL;
 	if (ctx->scope_depth >= ctx->top_scope_prev) {
-		offset -= (float)ctx->input->mouse.wheel_y * ui_ref(ctx, UI_WHEEL_STEP_REF) *
-				  (ui_mouse_in(ctx, &view, parent_clip) ? 1.0f : 0.0f);
+		glide -= ctx->input->mouse.scroll_y * ui_ref(ctx, UI_WHEEL_STEP_REF) *
+				 (ui_mouse_in(ctx, &view, parent_clip) ? 1.0f : 0.0f);
 	}
-	offset = fminf(fmaxf(offset, 0.0f), fmaxf(0.0f, content_h - view.h));
+	const float max_offset = fmaxf(0.0f, content_h - view.h);
+	const float target = fminf(fmaxf(offset + glide, 0.0f), max_offset);
+	offset = fminf(fmaxf(offset, 0.0f), max_offset);
+	glide = target - offset;
+	const float step = fabsf(glide) < 0.5f ? glide : glide * (1.0f - expf(-ctx->dt / UI_WHEEL_GLIDE_S));
+	offset += step;
 	if (slot) {
 		slot->v0 = offset;
+		slot->v2 = glide - step;
 	}
 
 	if (ctx->scroll_count < AERON_UI_MAX_SCROLLS) {
@@ -155,12 +164,12 @@ int AeronUi_BeginScroll(AeronUiContext* ctx, const char* id, float height_ref) {
 	layout.kind = UI_LAYOUT_SCROLL;
 	layout.x = view.x;
 	layout.w = view.w - ui_ref(ctx, ctx->theme.scrollbar_px) - ui_ref(ctx, 6.0f);
-	layout.cursor_y = view.y - offset;
+	layout.cursor_y = view.y - ui_snap(offset); /* whole pixels, so text and boxes glide together */
 	layout.clip = clip;
 	layout.owner_id = scroll_id;
 	layout.view_y = view.y;
 	layout.view_h = view.h;
-	layout.offset = offset;
+	layout.offset = ui_snap(offset);
 	ui_layout_push(ctx, &layout);
 	return 1;
 }
@@ -220,6 +229,7 @@ void AeronUi_EndScroll(AeronUiContext* ctx) {
 		} else if (travel > 0.0f) {
 			slot->v0 =
 				fminf(fmaxf((ctx->mouse_y - view_y - thumb_h * 0.5f) / travel * max_off, 0.0f), max_off);
+			slot->v2 = 0.0f;
 		}
 	}
 

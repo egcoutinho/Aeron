@@ -72,6 +72,7 @@ UiStateSlot* ui_state(AeronUiContext* ctx, AeronUiId id) {
 	best->id = id;
 	best->v0 = 0.0f;
 	best->v1 = 0.0f;
+	best->v2 = 0.0f;
 	best->frame = ctx->frame_id;
 	return best;
 }

@@ -54,6 +54,7 @@ typedef struct UiStateSlot {
 	AeronUiId id; /* 0 = empty */
 	float v0;
 	float v1;
+	float v2;
 	uint32_t frame;
 } UiStateSlot;
 
@@ -160,6 +161,7 @@ struct AeronUiContext {
 	/* Focus + interaction. */
 	AeronUiId focus_id;
 	AeronUiId focus_at_frame_start;
+	int follow_focus; /* the view keeps the focus in sight: keys or controller used last, not the mouse */
 	AeronUiId active_id; /* mouse-captured widget (press/drag) */
 	AeronUiId hot_id;    /* hovered this frame */
 	int scope_depth;     /* current modal scope while declaring */

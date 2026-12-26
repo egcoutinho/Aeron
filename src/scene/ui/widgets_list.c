@@ -154,8 +154,8 @@ uint32_t AeronUi_ListBoxEx(AeronUiContext* ctx, const char* label, const AeronUi
 			*selected = list_find_enabled(items, item_count, item_count - 1, -1);
 	}
 
-	if (interactive && ui_mouse_in(ctx, &rect, parent_clip) && ctx->input->mouse.wheel_y) {
-		scroll -= (float)ctx->input->mouse.wheel_y * row_h * 3.0f;
+	if (interactive && ui_mouse_in(ctx, &rect, parent_clip) && ctx->input->mouse.scroll_y != 0.0f) {
+		scroll -= ctx->input->mouse.scroll_y * row_h * 3.0f;
 	}
 	scroll = fminf(fmaxf(scroll, 0.0f), max_scroll);
 
@@ -176,7 +176,10 @@ uint32_t AeronUi_ListBoxEx(AeronUiContext* ctx, const char* label, const AeronUi
 		ui_play_sound(ctx, AERON_UI_SOUND_FOCUS);
 	}
 
-	if (*selected != SIZE_MAX && (!follow || *selected != initial)) {
+	/* A new selection comes into view, once: the wheel may leave it. The state's
+	 * v2 is the row last shown, plus one. */
+	const float shown = *selected == SIZE_MAX ? 0.0f : (float)*selected + 1.0f;
+	if (*selected != SIZE_MAX && (follow ? *selected != initial : !state || state->v2 != shown)) {
 		const float top = (float)*selected * row_h;
 		const float bottom = top + row_h;
 		if (top < scroll)
@@ -185,8 +188,10 @@ uint32_t AeronUi_ListBoxEx(AeronUiContext* ctx, const char* label, const AeronUi
 			scroll = bottom - rect.h;
 	}
 	scroll = fminf(fmaxf(scroll, 0.0f), max_scroll);
-	if (state)
+	if (state) {
 		state->v0 = scroll;
+		state->v2 = shown;
+	}
 
 	ui_draw_surface(ctx, &rect, ctx->theme.widget_bg, ctx->theme.widget_bg_low, ctx->theme.widget_gradient,
 					ctx->theme.widget_border, ctx->theme.widget_border_px, 0, parent_clip);
