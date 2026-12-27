@@ -133,6 +133,7 @@ struct AeronUiContext {
 	float scale; /* output_h / 1080 */
 	int out_w, out_h;
 	const AeronInputSnapshot* input;
+	int ignore_controllers; /* they don't navigate */
 	float fade; /* open-fade multiplier 0..1 */
 
 	/* Mouse in content px; valid when mouse_present. */

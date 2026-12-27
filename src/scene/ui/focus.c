@@ -18,6 +18,12 @@
 #define UI_KEY_Q (AERON_KEY_A + ('q' - 'a'))
 #define UI_KEY_E (AERON_KEY_A + ('e' - 'a'))
 
+/* The controller of a slot, if it's connected and may navigate. */
+static const AeronControllerSnapshot* ui_nav_pad(const AeronUiContext* ctx, int slot) {
+	const AeronControllerSnapshot* pad = &ctx->input->controllers[slot];
+	return pad->connected && !ctx->ignore_controllers ? pad : NULL;
+}
+
 /* Aggregated held state of one navigation direction across gamepads. */
 static int ui_pad_dir_held(const AeronUiContext* ctx, int dir) {
 	static const AeronGamepadButton dpad[UI_DIR_COUNT] = {
@@ -27,8 +33,8 @@ static int ui_pad_dir_held(const AeronUiContext* ctx, int dir) {
 		AERON_GAMEPAD_BUTTON_DPAD_RIGHT,
 	};
 	for (int i = 0; i < AERON_CONTROLLER_MAX; i++) {
-		const AeronControllerSnapshot* pad = &ctx->input->controllers[i];
-		if (!pad->connected) {
+		const AeronControllerSnapshot* pad = ui_nav_pad(ctx, i);
+		if (!pad) {
 			continue;
 		}
 		if (pad->gamepad_buttons & (1u << dpad[dir])) {
@@ -51,8 +57,8 @@ static int ui_pad_dir_held(const AeronUiContext* ctx, int dir) {
 static int ui_pad_pressed(const AeronUiContext* ctx, AeronGamepadButton button) {
 	int pressed = 0;
 	for (int i = 0; i < AERON_CONTROLLER_MAX; i++) {
-		const AeronControllerSnapshot* pad = &ctx->input->controllers[i];
-		if (pad->connected && (pad->gamepad_pressed_buttons & (1u << button))) {
+		const AeronControllerSnapshot* pad = ui_nav_pad(ctx, i);
+		if (pad && (pad->gamepad_pressed_buttons & (1u << button))) {
 			pressed++;
 		}
 	}
@@ -100,8 +106,8 @@ void ui_collect_input(AeronUiContext* ctx) {
 	int16_t stick_x = 0;
 	int16_t stick_y = 0;
 	for (int i = 0; i < AERON_CONTROLLER_MAX; i++) {
-		const AeronControllerSnapshot* pad = &ctx->input->controllers[i];
-		if (!pad->connected) {
+		const AeronControllerSnapshot* pad = ui_nav_pad(ctx, i);
+		if (!pad) {
 			continue;
 		}
 		const int16_t x = pad->gamepad_axes[AERON_GAMEPAD_AXIS_LEFTX];

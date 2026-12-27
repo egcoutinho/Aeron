@@ -170,6 +170,8 @@ typedef struct AeronUiFrameDesc {
 	/* Output dimensions in pixels. Zero = query the engine content rect
 	 * (the normal game path); explicit values support offline tests. */
 	int output_w, output_h;
+	/* Controllers don't navigate this UI. AeronUi_ControllerCapture still reads them. */
+	int ignore_controllers;
 } AeronUiFrameDesc;
 
 /* Input-capture report for the game's suppression logic. */
