@@ -1,0 +1,213 @@
+diff --git a/src/joystick/SDL_joystick.c b/src/joystick/SDL_joystick.c
+index a8296a6..6f7e76a 100644
+--- a/src/joystick/SDL_joystick.c
++++ b/src/joystick/SDL_joystick.c
+@@ -1607,6 +1607,7 @@ static void RunJoystickUpdates(void)
+         }
+ 
+         if (joystick->rumble_resend && now >= joystick->rumble_resend) {
++            joystick->rumble_duration = joystick->rumble_expiration ? (Uint32)(joystick->rumble_expiration - now) : 0;
+             joystick->driver->Rumble(joystick, joystick->low_frequency_rumble, joystick->high_frequency_rumble);
+             joystick->rumble_resend = now + SDL_RUMBLE_RESEND_MS;
+             if (joystick->rumble_resend == 0) {
+@@ -3145,8 +3146,10 @@ bool SDL_RumbleJoystick(SDL_Joystick *joystick, Uint16 low_frequency_rumble, Uin
+     {
+         CHECK_JOYSTICK_MAGIC(joystick, false);
+ 
++        joystick->rumble_duration = duration_ms;
+         if (low_frequency_rumble == joystick->low_frequency_rumble &&
+-            high_frequency_rumble == joystick->high_frequency_rumble) {
++            high_frequency_rumble == joystick->high_frequency_rumble &&
++            !joystick->rumble_timed) {
+             // Just update the expiration
+             result = true;
+         } else if (joystick->driver->Rumble) {
+@@ -3174,7 +3177,9 @@ bool SDL_RumbleJoystick(SDL_Joystick *joystick, Uint16 low_frequency_rumble, Uin
+                 }
+             } else {
+                 joystick->rumble_expiration = 0;
+-                joystick->rumble_resend = 0;
++                if (!low_frequency_rumble && !high_frequency_rumble) {
++                    joystick->rumble_resend = 0;
++                }
+             }
+         }
+     }
+@@ -3216,7 +3221,9 @@ bool SDL_RumbleJoystickTriggers(SDL_Joystick *joystick, Uint16 left_rumble, Uint
+                 joystick->trigger_rumble_expiration = SDL_GetTicks() + SDL_min(duration_ms, SDL_MAX_RUMBLE_DURATION_MS);
+             } else {
+                 joystick->trigger_rumble_expiration = 0;
+-                joystick->trigger_rumble_resend = 0;
++                if (!left_rumble && !right_rumble) {
++                    joystick->trigger_rumble_resend = 0;
++                }
+             }
+         }
+     }
+diff --git a/src/joystick/SDL_sysjoystick.h b/src/joystick/SDL_sysjoystick.h
+index b6283a6..656dec8 100644
+--- a/src/joystick/SDL_sysjoystick.h
++++ b/src/joystick/SDL_sysjoystick.h
+@@ -172,6 +172,8 @@ struct SDL_Joystick
+     Uint16 high_frequency_rumble _guarded;
+     Uint64 rumble_expiration _guarded;
+     Uint64 rumble_resend _guarded;
++    Uint32 rumble_duration _guarded; // of the rumble being set, 0 if it has no end
++    bool rumble_timed _guarded;      // the controller ends this rumble by itself
+ 
+     Uint16 left_trigger_rumble _guarded;
+     Uint16 right_trigger_rumble _guarded;
+diff --git a/src/joystick/hidapi/SDL_hidapi_xboxone.c b/src/joystick/hidapi/SDL_hidapi_xboxone.c
+index ee70959..fad3129 100644
+--- a/src/joystick/hidapi/SDL_hidapi_xboxone.c
++++ b/src/joystick/hidapi/SDL_hidapi_xboxone.c
+@@ -145,6 +145,10 @@ typedef struct
+     SDL_XboxOneRumbleState rumble_state;
+     Uint64 rumble_time;
+     bool rumble_pending;
++    Uint8 rumble_sustain;     // how long the controller plays it, in 10 ms
++    Uint8 rumble_repeat;      // and how many more times
++    Uint64 rumble_off_time;   // when to send a stop after a rumble that ends by itself
++    bool rumble_on;           // the last packet sent starts the motors
+     SDL_ReportDescriptor *descriptor;
+     Uint32 last_buttons;
+     Uint8 last_state[USB_PACKET_LENGTH];
+@@ -497,6 +501,10 @@ static bool HIDAPI_DriverXboxOne_OpenJoystick(SDL_HIDAPI_Device *device, SDL_Joy
+     ctx->rumble_state = XBOX_ONE_RUMBLE_STATE_IDLE;
+     ctx->rumble_time = 0;
+     ctx->rumble_pending = false;
++    ctx->rumble_sustain = 0xFF;
++    ctx->rumble_repeat = 1;
++    ctx->rumble_off_time = 0;
++    ctx->rumble_on = false;
+     SDL_zeroa(ctx->last_state);
+ 
+     // Initialize the joystick capabilities
+@@ -515,6 +523,11 @@ static bool HIDAPI_DriverXboxOne_OpenJoystick(SDL_HIDAPI_Device *device, SDL_Joy
+     return true;
+ }
+ 
++#define RUMBLE_TIMED_MIN_MS  100  // the motors need this long to be felt
++#define RUMBLE_TIMED_MAX_MS  SDL_RUMBLE_RESEND_MS
++#define RUMBLE_OFF_DELAY_MS  1000
++#define RUMBLE_CLOSE_WAIT_MS 1000
++
+ static void HIDAPI_DriverXboxOne_RumbleSent(void *userdata)
+ {
+     SDL_DriverXboxOne_Context *ctx = (SDL_DriverXboxOne_Context *)userdata;
+@@ -523,6 +536,13 @@ static void HIDAPI_DriverXboxOne_RumbleSent(void *userdata)
+ 
+ static bool HIDAPI_DriverXboxOne_UpdateRumble(SDL_DriverXboxOne_Context *ctx)
+ {
++    if (ctx->rumble_off_time && !ctx->rumble_pending && SDL_GetTicks() >= ctx->rumble_off_time) {
++        ctx->rumble_off_time = 0;
++        ctx->low_frequency_rumble = 0;
++        ctx->high_frequency_rumble = 0;
++        ctx->rumble_pending = ctx->rumble_on;
++    }
++
+     if (ctx->rumble_state == XBOX_ONE_RUMBLE_STATE_QUEUED) {
+         if (ctx->rumble_time) {
+             ctx->rumble_state = XBOX_ONE_RUMBLE_STATE_BUSY;
+@@ -553,7 +573,7 @@ static bool HIDAPI_DriverXboxOne_UpdateRumble(SDL_DriverXboxOne_Context *ctx)
+     }
+ 
+     if (ctx->device->is_bluetooth) {
+-        Uint8 rumble_packet[] = { 0x03, 0x0F, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0xEB };
++        Uint8 rumble_packet[] = { 0x03, 0x0F, 0x00, 0x00, 0x00, 0x00, ctx->rumble_sustain, 0x00, ctx->rumble_repeat };
+ 
+         rumble_packet[2] = ctx->left_trigger_rumble;
+         rumble_packet[3] = ctx->right_trigger_rumble;
+@@ -564,7 +584,7 @@ static bool HIDAPI_DriverXboxOne_UpdateRumble(SDL_DriverXboxOne_Context *ctx)
+             return SDL_SetError("Couldn't send rumble packet");
+         }
+     } else {
+-        Uint8 rumble_packet[] = { 0x09, 0x00, 0x00, 0x09, 0x00, 0x0F, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0xEB };
++        Uint8 rumble_packet[] = { 0x09, 0x00, 0x00, 0x09, 0x00, 0x0F, 0x00, 0x00, 0x00, 0x00, ctx->rumble_sustain, 0x00, ctx->rumble_repeat };
+ 
+         rumble_packet[6] = ctx->left_trigger_rumble;
+         rumble_packet[7] = ctx->right_trigger_rumble;
+@@ -577,6 +597,8 @@ static bool HIDAPI_DriverXboxOne_UpdateRumble(SDL_DriverXboxOne_Context *ctx)
+     }
+ 
+     ctx->rumble_state = XBOX_ONE_RUMBLE_STATE_QUEUED;
++    ctx->rumble_on = ctx->low_frequency_rumble || ctx->high_frequency_rumble ||
++                     ctx->left_trigger_rumble || ctx->right_trigger_rumble;
+ 
+     return true;
+ }
+@@ -584,6 +606,31 @@ static bool HIDAPI_DriverXboxOne_UpdateRumble(SDL_DriverXboxOne_Context *ctx)
+ static bool HIDAPI_DriverXboxOne_RumbleJoystick(SDL_HIDAPI_Device *device, SDL_Joystick *joystick, Uint16 low_frequency_rumble, Uint16 high_frequency_rumble)
+ {
+     SDL_DriverXboxOne_Context *ctx = (SDL_DriverXboxOne_Context *)device->context;
++    const bool stop = !low_frequency_rumble && !high_frequency_rumble;
++    const bool triggers = ctx->left_trigger_rumble || ctx->right_trigger_rumble;
++
++    if (stop && joystick->rumble_timed &&
++        joystick->rumble_expiration && SDL_GetTicks() >= joystick->rumble_expiration) {
++        // The rumble ran its length: the controller ends it by itself, and it may even still be waiting
++        // to be sent. The stop is only for controllers that ignore the length.
++        joystick->rumble_timed = false;
++        ctx->rumble_off_time = SDL_GetTicks() + RUMBLE_OFF_DELAY_MS;
++        return true;
++    }
++
++    // On Bluetooth a short rumble goes with its length, so that it takes one packet and not two: a
++    // packet can take longer than the rumble. Any other is sent again every SDL_RUMBLE_RESEND_MS, and
++    // stops within seconds if we don't get to stop it.
++    joystick->rumble_timed = device->is_bluetooth && !stop && !triggers && joystick->rumble_duration > 0 &&
++                             joystick->rumble_duration <= RUMBLE_TIMED_MAX_MS;
++    if (joystick->rumble_timed) {
++        ctx->rumble_sustain = (Uint8)(SDL_max(joystick->rumble_duration, RUMBLE_TIMED_MIN_MS) / 10);
++        ctx->rumble_repeat = 0;
++    } else {
++        ctx->rumble_sustain = 0xFF;
++        ctx->rumble_repeat = 1;
++    }
++    ctx->rumble_off_time = 0;
+ 
+     // Magnitude is 1..100 so scale the 16-bit input here
+     ctx->low_frequency_rumble = (Uint8)(low_frequency_rumble / 655);
+@@ -601,9 +648,19 @@ static bool HIDAPI_DriverXboxOne_RumbleJoystickTriggers(SDL_HIDAPI_Device *devic
+         return SDL_Unsupported();
+     }
+ 
++    if (ctx->rumble_off_time) {
++        // The motors ended their rumble, so don't start them again with the triggers
++        ctx->rumble_off_time = 0;
++        ctx->low_frequency_rumble = 0;
++        ctx->high_frequency_rumble = 0;
++    }
++
+     // Magnitude is 1..100 so scale the 16-bit input here
+     ctx->left_trigger_rumble = (Uint8)(left_rumble / 655);
+     ctx->right_trigger_rumble = (Uint8)(right_rumble / 655);
++    joystick->rumble_timed = false;
++    ctx->rumble_sustain = 0xFF;
++    ctx->rumble_repeat = 1;
+     ctx->rumble_pending = true;
+ 
+     return HIDAPI_DriverXboxOne_UpdateRumble(ctx);
+@@ -1993,6 +2050,22 @@ static void HIDAPI_DriverXboxOne_CloseJoystick(SDL_HIDAPI_Device *device, SDL_Jo
+ {
+     SDL_DriverXboxOne_Context *ctx = (SDL_DriverXboxOne_Context *)device->context;
+ 
++    // Stop the motors, and wait until the stop is sent: the queue is dropped after this
++    const Uint64 end = SDL_GetTicks() + RUMBLE_CLOSE_WAIT_MS;
++
++    ctx->low_frequency_rumble = 0;
++    ctx->high_frequency_rumble = 0;
++    ctx->left_trigger_rumble = 0;
++    ctx->right_trigger_rumble = 0;
++    ctx->rumble_off_time = 0;
++    ctx->rumble_pending = ctx->rumble_on;
++    HIDAPI_DriverXboxOne_UpdateRumble(ctx);
++    while ((ctx->rumble_pending || SDL_GetAtomicInt(&device->rumble_pending) > 0) && SDL_GetTicks() < end) {
++        SDL_Delay(5);
++        HIDAPI_DriverXboxOne_UpdateRumble(ctx);
++    }
++    ctx->rumble_pending = false;
++
+     SDL_RemoveHintCallback(SDL_HINT_JOYSTICK_HIDAPI_XBOX_ONE_HOME_LED,
+                         SDL_HomeLEDHintChanged, ctx);
+ }
