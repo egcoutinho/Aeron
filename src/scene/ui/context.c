@@ -177,6 +177,7 @@ void AeronUi_BeginFrame(AeronUiContext* ctx, const AeronUiFrameDesc* frame) {
 	}
 	ctx->frame_active = 1;
 	ctx->input = frame->input;
+	ctx->ignore_controllers = frame->ignore_controllers;
 	ctx->dt = frame->dt_seconds > 0.0f ? frame->dt_seconds : 0.0f;
 
 	/* Output space: explicit (offline tests) or the engine content rect. */
