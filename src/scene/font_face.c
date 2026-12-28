@@ -90,6 +90,12 @@ int AeronFontFace_Advance(const AeronFontFace* face, uint32_t codepoint, float* 
 	return 1;
 }
 
+float AeronFontFace_Kerning(const AeronFontFace* face, uint32_t left, uint32_t right) {
+	if (!face || left > 0x10FFFF || right > 0x10FFFF)
+		return 0.0f;
+	return (float)stbtt_GetCodepointKernAdvance(&face->info, (int)left, (int)right) * face->em_scale;
+}
+
 typedef struct FacePacked {
 	int glyph; /* glyph index, 0 when the font doesn't have the char */
 	int x0, y0, w, h;

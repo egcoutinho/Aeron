@@ -33,6 +33,9 @@ void AeronFontFace_VMetrics(const AeronFontFace* face, float* ascent, float* des
 /* Sets *advance to the advance width of `codepoint` in em. Returns 0, and
  * leaves *advance unchanged, when the font has no glyph for it. */
 int AeronFontFace_Advance(const AeronFontFace* face, uint32_t codepoint, float* advance);
+/* Returns what the font adds to the advance of `left`, in em, when `right`
+ * comes after it: kerning, which is mostly negative. */
+float AeronFontFace_Kerning(const AeronFontFace* face, uint32_t left, uint32_t right);
 
 typedef struct AeronFontFaceAtlasDesc {
 	float em_pixels; /* the em size in pixels */
