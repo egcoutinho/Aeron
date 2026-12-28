@@ -51,6 +51,8 @@ typedef struct ConvParams {
 
 static uint32_t even(uint32_t n) { return (n + 1) & ~1u; }
 
+SDL_GPUShaderFormat cnn_shader_formats(void) { return compute_shader_formats(&cnn_shaders, "cnn_conv"); }
+
 bool cnn_open(Cnn* cnn, ComputeGpu* gpu, uint32_t kinds, CnnPrecision precision) {
 	memset(cnn, 0, sizeof *cnn);
 	cnn->gpu = gpu;
@@ -82,11 +84,11 @@ void cnn_close(Cnn* cnn) {
 	memset(cnn, 0, sizeof *cnn);
 }
 
-bool cnn_load_conv(ComputeGpu* gpu, const void* file, size_t size, const char* name, uint32_t c0, uint32_t c1,
-				   uint32_t oc, CnnConv* out) {
+static bool load_conv(ComputeGpu* gpu, const void* file, size_t size, const char* name, const char* slopes,
+					  uint32_t c0, uint32_t c1, uint32_t oc, CnnConv* out) {
 	memset(out, 0, sizeof *out);
 	char key[64];
-	TzaTensor w, b;
+	TzaTensor w, b, s;
 	const uint32_t ic = c0 + c1;
 	snprintf(key, sizeof key, "%s.weight", name);
 	if (!tza_find(file, size, key, &w) || w.rank != 4 || w.dims[2] != 3 || w.dims[3] != 3 ||
@@ -99,18 +101,26 @@ bool cnn_load_conv(ComputeGpu* gpu, const void* file, size_t size, const char* n
 		SDL_SetError("the network's weights have no bias for %s", name);
 		return false;
 	}
+	if (slopes && (!tza_find(file, size, slopes, &s) || s.rank != 1 || s.dims[0] != w.dims[0])) {
+		SDL_SetError("the network's weights have no slopes for %s", name);
+		return false;
+	}
 	/* The shader reads the input channels of each tensor from an even
 	 * channel, so the weights of src1's channels start at even(c0). */
 	oc = w.dims[0];
 	const uint32_t shader_ic = even(c0) + even(c1);
 	const uint32_t padded = (oc + CONV_OCB - 1) / CONV_OCB * CONV_OCB;
 	float* weights = calloc((size_t)shader_ic * 9 * padded, sizeof *weights);
-	float* biases = calloc(padded, sizeof *biases);
+	/* The slopes of a PReLU come after the biases. */
+	const uint32_t bias_count = slopes ? 2 * padded : padded;
+	float* biases = calloc(bias_count, sizeof *biases);
 	bool ok = weights && biases;
 	if (!ok)
 		SDL_OutOfMemory();
 	for (uint32_t o = 0; ok && o < oc; ++o) {
 		biases[o] = tza_value(&b, o);
+		if (slopes)
+			biases[padded + o] = tza_value(&s, o);
 		for (uint32_t i = 0; i < ic; ++i) {
 			const uint32_t si = i < c0 ? i : even(c0) + i - c0;
 			for (uint32_t k = 0; k < 9; ++k)
@@ -120,9 +130,10 @@ bool cnn_load_conv(ComputeGpu* gpu, const void* file, size_t size, const char* n
 	out->c0 = even(c0);
 	out->c1 = even(c1);
 	out->oc = oc;
+	out->prelu = slopes != NULL;
 	if (ok) {
 		out->weight = compute_gpu_upload(gpu, weights, (uint64_t)shader_ic * 9 * padded * sizeof *weights);
-		out->bias = compute_gpu_upload(gpu, biases, (uint64_t)padded * sizeof *biases);
+		out->bias = compute_gpu_upload(gpu, biases, (uint64_t)bias_count * sizeof *biases);
 		ok = out->weight && out->bias;
 	}
 	free(weights);
@@ -130,6 +141,16 @@ bool cnn_load_conv(ComputeGpu* gpu, const void* file, size_t size, const char* n
 	if (!ok)
 		cnn_free_conv(gpu, out);
 	return ok;
+}
+
+bool cnn_load_conv(ComputeGpu* gpu, const void* file, size_t size, const char* name, uint32_t c0, uint32_t c1,
+				   uint32_t oc, CnnConv* out) {
+	return load_conv(gpu, file, size, name, NULL, c0, c1, oc, out);
+}
+
+bool cnn_load_conv_prelu(ComputeGpu* gpu, const void* file, size_t size, const char* name, const char* slopes,
+						 uint32_t c0, uint32_t c1, uint32_t oc, CnnConv* out) {
+	return load_conv(gpu, file, size, name, slopes, c0, c1, oc, out);
 }
 
 void cnn_free_conv(ComputeGpu* gpu, CnnConv* conv) {
@@ -175,7 +196,7 @@ void cnn_conv(const Cnn* cnn, SDL_GPUCommandBuffer* commands, CnnConvKind kind, 
 		.add_rows = add.rows,
 		.dst_row0 = dst.row0,
 		.dst_rows = dst.rows,
-		.relu = conv->relu ? 1u : 0u,
+		.relu = conv->prelu ? 2u : conv->relu ? 1u : 0u,
 		.add_on = add.buffer ? 1u : 0u,
 		.leak = conv->leak,
 	};
