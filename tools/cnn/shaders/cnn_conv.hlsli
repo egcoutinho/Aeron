@@ -1,7 +1,8 @@
 // Runs a 3x3 convolution of a network on the GPU (cnn.c), with zero padding
-// and a bias. Then it applies a ReLU when g_relu is set (leaky, with slope
-// g_leak below 0), and adds the texel of g_add when g_add_on is set. It
-// reads the input in one of these ways:
+// and a bias. Then it applies a ReLU when g_relu is 1 (leaky, with slope
+// g_leak below 0), or a PReLU when g_relu is 2 (with the slopes below 0 of
+// the output channels after the biases), and adds the texel of g_add when
+// g_add_on is set. It reads the input in one of these ways:
 //   (neither): one input of the output's size.
 //   DOWN:      with a stride of 2, so the input is twice the output's size.
 //   UP:        upsampled 2x (nearest), so the input is half the output's size.
@@ -40,7 +41,7 @@ StructuredBuffer<uint> g_src0 : register(t0, space0);
 StructuredBuffer<uint> g_src1 : register(t1, space0);
 StructuredBuffer<uint> g_add : register(t2, space0);
 StructuredBuffer<float4> g_weight : register(t3, space0); // holds [ic][3][3][oc], with oc padded to a multiple of OCB
-StructuredBuffer<float> g_bias : register(t4, space0);    // is padded to a multiple of OCB
+StructuredBuffer<float> g_bias : register(t4, space0);    // is padded to a multiple of OCB; the slopes of a PReLU follow
 RWStructuredBuffer<uint> g_dst : register(u0, space1);
 
 cbuffer Params : register(b0, space2) {
@@ -57,7 +58,7 @@ cbuffer Params : register(b0, space2) {
 	uint g_add_rows;
 	int g_dst_row0; // counts rows after pooling
 	uint g_dst_rows;
-	uint g_relu;   // is 1 to apply a ReLU after the bias
+	uint g_relu;   // is 1 to apply a ReLU after the bias, 2 for a PReLU
 	uint g_add_on; // is 1 to add g_add's texel after the ReLU
 	float g_leak;  // sets the ReLU's slope below 0; 0 gives a plain ReLU
 	uint g_pad;
@@ -162,9 +163,12 @@ Reads find_reads(int x0, int y0) {
 				pair[dy][dx] = reads.inside[dy][dx] ? buffer[plane + rows[dy] + cols[dx]] : 0u;        \
 	}
 
-float2 activate(float2 v) {
+// `slopes` is where the slopes of the two channels of `v` start in g_bias.
+float2 activate(float2 v, uint slopes) {
 	if (g_relu == 0u)
 		return v;
+	if (g_relu == 2u)
+		return max(v, 0.0f) + float2(g_bias[slopes], g_bias[slopes + 1]) * min(v, 0.0f);
 	return g_leak != 0.0f ? max(v, 0.0f) + g_leak * min(v, 0.0f) : max(v, 0.0f);
 }
 
@@ -251,10 +255,11 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint tid : 
 		if (oc >= g_oc)
 			break;
 #ifdef POOL
-		// The ReLU keeps the order of values, so it can come after the max.
+		// The ReLU keeps the order of values, so it can come after the max. (A
+		// PReLU with a negative slope doesn't; no network pools after one.)
 		const uint p = o / 2;
 		float2 v = activate(max(max((float2)acc[p][0][0], (float2)acc[p][0][1]),
-								max((float2)acc[p][1][0], (float2)acc[p][1][1])));
+								max((float2)acc[p][1][0], (float2)acc[p][1][1])), oc_padded + oc);
 		const uint y = (uint)y0 / 2, x = (uint)x0 / 2;
 		if (x < out_w) {
 #else
@@ -263,7 +268,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint tid : 
 				const uint y = (uint)y0 + by, x = (uint)x0 + bx;
 				if (y >= g_y1 || x >= g_w)
 					continue;
-				float2 v = activate((float2)acc[o / 2][by][bx]);
+				float2 v = activate((float2)acc[o / 2][by][bx], oc_padded + oc);
 #endif
 				if (g_add_on != 0u) {
 					const uint a = g_add[oc / 2 * add_plane + (uint)((int)y - g_add_row0) * out_w + x];

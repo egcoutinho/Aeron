@@ -53,6 +53,10 @@ typedef struct Cnn {
 	bool half; /* is true when some pipelines use 16-bit values */
 } Cnn;
 
+/* Returns the shader formats that a device for a network needs one of
+ * (compute_gpu_open). */
+SDL_GPUShaderFormat cnn_shader_formats(void);
+
 /* Makes the pipelines of the kinds in `kinds`, a mask of (1u << kind), in
  * `precision`. If the GPU refuses a 16-bit pipeline, that kind uses floats.
  * Both precisions read and write the same tensors, so their pipelines can
@@ -65,11 +69,12 @@ void cnn_close(Cnn* cnn);
 /* Holds a convolution's weights on the GPU. */
 typedef struct CnnConv {
 	SDL_GPUBuffer* weight; /* holds float4s of [ic][3][3][oc], with oc padded to a multiple of 8 */
-	SDL_GPUBuffer* bias;   /* holds oc floats, padded to a multiple of 8 */
+	SDL_GPUBuffer* bias;   /* holds oc floats, padded to a multiple of 8, then as many slopes with prelu */
 	uint32_t c0, c1;       /* count the input channels of src0 and src1, each rounded up to even */
 	uint32_t oc;           /* counts the output channels */
 	bool relu;             /* applies a ReLU after the bias */
 	float leak;            /* sets the ReLU's slope below 0; 0 gives a plain ReLU */
+	bool prelu;            /* applies a ReLU whose slope below 0 differs for each output channel */
 } CnnConv;
 
 /* Loads the convolution `name` from the TZA file at `file`, of `size`
@@ -82,6 +87,10 @@ typedef struct CnnConv {
  * has no room. */
 bool cnn_load_conv(ComputeGpu* gpu, const void* file, size_t size, const char* name, uint32_t c0, uint32_t c1,
 				   uint32_t oc, CnnConv* out);
+/* Does the same for a convolution that a PReLU follows: the tensor
+ * `slopes` holds the slope below 0 of each output channel. */
+bool cnn_load_conv_prelu(ComputeGpu* gpu, const void* file, size_t size, const char* name, const char* slopes,
+						 uint32_t c0, uint32_t c1, uint32_t oc, CnnConv* out);
 /* Releases a convolution's buffers. A zeroed CnnConv does nothing. */
 void cnn_free_conv(ComputeGpu* gpu, CnnConv* conv);
 

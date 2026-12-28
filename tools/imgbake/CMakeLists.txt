@@ -91,6 +91,7 @@ add_library(imgbake STATIC
     ktx2_writer.c
     png_write.c
     png_write_atomic.c
+    jpg_write.c
     png_read.c
     ldr_read.c
     hdr_read.c
