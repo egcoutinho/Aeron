@@ -11,7 +11,8 @@
  *     MEDALS.LST and FAMILYAWARDS.TXT in Frontres/MEDALS/, if they differ
  *     from the stock game's;
  *   - the files in Wave/ that differ from the stock game's. This covers the
- *     stock files directly in Wave/, such as SFXBLASTNEW.LST, and every file
+ *     stock files directly in Wave/, such as SFXBLASTNEW.LST, the voice lists
+ *     of the Imperial wingmen (Wave/ISP<n>.LST), and every file
  *     in a folder that the stock game also has: mission voices
  *     (Wave/MISSIONVOICE/), briefing and concourse voices (Wave/FRONTEND/)
  *     and sound effects (Wave/FE_HIGH_RES/). Other files and folders in

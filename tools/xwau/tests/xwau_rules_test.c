@@ -1922,6 +1922,7 @@ static void test_game_files(const char* scratch) {
 		{ "files_game/Wave/SfxBlastNew.lst", "mod list" },
 		{ "files_stock/WAVE/SFXBLASTNEW.LST", "stock list" },
 		{ "files_game/Wave/OverDrive.lst", "new list" },
+		{ "files_game/Wave/Isp12.lst", "voice list" },
 		{ "files_game/Wave/FE_HIGH_RES/Alarm.wav", "mod sound" },
 		{ "files_stock/WAVE/FE_HIGH_RES/ALARM.WAV", "stock sound" },
 		{ "files_game/hook_engine_sound.dll", "" },
@@ -1972,6 +1973,8 @@ static void test_game_files(const char* scratch) {
 	snprintf(path, sizeof path, "%s/Wave/OverDrive.lst", out);
 	check(blast && alarm && !IsFile(path),
 		  "game files: the changed stock sounds and lists are copied, and no file the game lacks");
+	snprintf(path, sizeof path, "%s/Wave/Isp12.lst", out);
+	check(same_file(path, "voice list"), "game files: the voice lists of the Imperial wingmen are copied");
 	snprintf(path, sizeof path, "%s/Music/FrWin.IMC", out);
 	const bool music = same_file(path, "mod music");
 	snprintf(path, sizeof path, "%s/Music/StRival.IMC", out);

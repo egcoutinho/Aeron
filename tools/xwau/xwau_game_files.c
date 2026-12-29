@@ -233,9 +233,10 @@ static bool copy_listed_sounds(Copy* c, const char* wave, const char* name, Xwau
 }
 
 /* Copies the files in Wave/ that differ from the stock game's: the stock
- * files directly in Wave/, every file in a folder that the stock game also
- * has, and the files that the lists in Wave/ name. The game doesn't read the
- * other files. The craft phase copies the sound banks (Wave/Sfx_*). */
+ * files directly in Wave/, the voice lists of the Imperial wingmen
+ * (ISP<n>.LST), every file in a folder that the stock game also has, and the
+ * files that the lists in Wave/ name. The game doesn't read the other files.
+ * The craft phase copies the sound banks (Wave/Sfx_*). */
 static bool copy_wave(Copy* c) {
 	char wave[1024];
 	if (!Xwau_FindDir(c->game, "Wave", wave, sizeof wave))
@@ -253,7 +254,8 @@ static bool copy_wave(Copy* c) {
 		if (IsDir(path)) {
 			if (Xwau_FindDir(c->stock_game, rel, stock, sizeof stock))
 				ok = copy_changed_tree(c, path);
-		} else if (IsFile(path) && Xwau_FindFile(c->stock_game, rel, stock, sizeof stock)) {
+		} else if (IsFile(path) && (strncasecmp(entries[i], "ISP", 3) == 0 ||
+									Xwau_FindFile(c->stock_game, rel, stock, sizeof stock))) {
 			bool copied = false;
 			ok = copy_file(c, path, true, &copied);
 			c->sounds += copied;
