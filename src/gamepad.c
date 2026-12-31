@@ -482,6 +482,20 @@ void Aeron_HandleControllerEvent(const SDL_Event* event) {
 	}
 }
 
+/* A generic joystick that has not sent a report yet reads as the lowest value
+ * on every axis (macOS IOKit). No stick can really be there, so call it centered. */
+static int Aeron_JoystickAxesUnreported(const AeronControllerSnapshot* snapshot) {
+	if (snapshot->axis_count < 3) {
+		return 0;
+	}
+	for (int i = 0; i < snapshot->axis_count; ++i) {
+		if (snapshot->raw_axes[i] != -32768) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 static void Aeron_UpdateControllerSnapshot(int slot, AeronControllerSnapshot* snapshot) {
 	AeronControllerDevice* device;
 	uint64_t raw_buttons[AERON_CONTROLLER_BUTTON_WORDS] = { 0 };
@@ -497,6 +511,16 @@ static void Aeron_UpdateControllerSnapshot(int slot, AeronControllerSnapshot* sn
 
 	for (i = 0; i < snapshot->axis_count; ++i) {
 		snapshot->raw_axes[i] = SDL_GetJoystickAxis(device->joystick, i);
+	}
+	if (!device->gamepad && !device->reported) {
+		if (Aeron_JoystickAxesUnreported(snapshot)) {
+			memset(snapshot->raw_axes, 0, sizeof(snapshot->raw_axes));
+		} else if (snapshot->axis_count >= 3) {
+			device->reported = 1;
+			Aeron_LogInfo("aeron.input", "Joystick id=%u sent its first report (axes: %d %d %d %d)",
+						  (unsigned int)device->instance_id, snapshot->raw_axes[0], snapshot->raw_axes[1],
+						  snapshot->raw_axes[2], snapshot->raw_axes[3]);
+		}
 	}
 	for (i = 0; i < snapshot->button_count; ++i) {
 		if (SDL_GetJoystickButton(device->joystick, i)) {

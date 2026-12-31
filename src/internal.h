@@ -263,6 +263,8 @@ typedef struct AeronControllerDevice {
 	int raw_button_count;
 	int raw_hat_count;
 	int has_rumble;
+	/* A raw joystick whose axes all still read the lowest value has not sent a report yet. */
+	int reported;
 } AeronControllerDevice;
 
 typedef struct AeronSharedFence AeronSharedFence;
